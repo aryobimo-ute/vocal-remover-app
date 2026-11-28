@@ -7,6 +7,7 @@ type ProcessResult = {
   type: "audio" | "video";
   download_file: string;
   subtitle_file?: string;
+  ass_file?: string;
 };
 
 type JobStatusResponse = {
@@ -24,6 +25,10 @@ export default function VocalSubtitleTab({ apiUrl }: { apiUrl: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [outputMode, setOutputMode] = useState<"video" | "audio">("video");
+  const [language, setLanguage] = useState("auto");
+  const [subtitleStyle, setSubtitleStyle] = useState<
+    "karaoke" | "classic" | "none"
+  >("karaoke");
 
   const [jobId, setJobId] = useState<string | null>(null);
   const [statusData, setStatusData] = useState<JobStatusResponse | null>(null);
@@ -74,6 +79,8 @@ export default function VocalSubtitleTab({ apiUrl }: { apiUrl: string }) {
         formData.append("youtube_url", youtubeUrl.trim());
         formData.append("output_mode", outputMode);
       }
+      formData.append("language", language);
+      formData.append("subtitle_style", subtitleStyle);
 
       const res = await fetch(`${apiUrl}/process`, {
         method: "POST",
@@ -189,6 +196,54 @@ export default function VocalSubtitleTab({ apiUrl }: { apiUrl: string }) {
           </div>
         )}
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <label className="space-y-1">
+            <span className="block text-zinc-400">Bahasa lirik</span>
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-zinc-100"
+            >
+              <option value="auto">Otomatis (deteksi dari vokal)</option>
+              <option value="id">Indonesia</option>
+              <option value="en">English</option>
+              <option value="ja">日本語 (Jepang)</option>
+              <option value="ko">한국어 (Korea)</option>
+              <option value="zh">中文 (Mandarin)</option>
+              <option value="es">Español</option>
+              <option value="ar">العربية (Arab)</option>
+              <option value="ms">Melayu</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="block text-zinc-400">Gaya subtitle</span>
+            <select
+              value={subtitleStyle}
+              onChange={(e) =>
+                setSubtitleStyle(
+                  e.target.value as "karaoke" | "classic" | "none",
+                )
+              }
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-zinc-100"
+            >
+              <option value="karaoke">
+                Karaoke (kata menyala mengikuti lagu)
+              </option>
+              <option value="classic">Klasik (teks putih biasa)</option>
+              <option value="none">
+                Video bersih tanpa subtitle tertanam (+ file .srt)
+              </option>
+            </select>
+          </label>
+        </div>
+
+        {subtitleStyle === "none" && (
+          <p className="text-xs text-zinc-400">
+            Video hasil bersih tanpa teks di gambar. Lirik tetap ditranskripsi
+            dan tersedia sebagai file .srt / .ass terpisah.
+          </p>
+        )}
+
         <button
           type="submit"
           disabled={!canSubmit}
@@ -251,6 +306,15 @@ export default function VocalSubtitleTab({ apiUrl }: { apiUrl: string }) {
                 className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
               >
                 Download {result.subtitle_file}
+              </a>
+            )}
+            {result.ass_file && (
+              <a
+                href={`${apiUrl}/download/${result.job_id}/${result.ass_file}`}
+                download
+                className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              >
+                Download {result.ass_file}
               </a>
             )}
           </div>
