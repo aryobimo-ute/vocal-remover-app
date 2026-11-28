@@ -28,6 +28,8 @@ const DEFAULT_TRACK: TrackControl = {
 };
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+// Batas maksimum volume metronome (10 = 1000%). Naikkan lagi jika masih kurang keras.
+const METRO_MAX_VOLUME = 10;
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
@@ -1381,7 +1383,7 @@ export default function StemMixer({
             <input
               type="range"
               min={0}
-              max={1.5}
+              max={METRO_MAX_VOLUME}
               step={0.01}
               value={metroVolume}
               onChange={(e) => setMetroVolume(Number(e.target.value))}
