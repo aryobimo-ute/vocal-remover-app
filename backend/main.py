@@ -1007,7 +1007,7 @@ def execute_stem_job(job_id: str, input_path: Path, job_dir: Path):
         run_cmd_with_log(
             job_id,
             "2/3 DEMUCS_6S",
-            ["demucs", "-n", "htdemucs_6s", str(wav_path), "-o", str(demucs_out)],
+            ["demucs", "-n", "htdemucs_6s", "--shifts", "2", str(wav_path), "-o", str(demucs_out)],
             "pemisahan 6 stem (drums, bass, guitar, piano, other, vocals)",
             start_pct=25,
             end_pct=92,
