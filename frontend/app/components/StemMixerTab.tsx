@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import StemMixer from "./StemMixer";
+import StemMixer, { type MixerSettings } from "./StemMixer";
 
 type StemName = "drums" | "bass" | "guitar" | "piano" | "other" | "vocals";
 
@@ -23,6 +23,7 @@ type LibraryItem = {
   stems: StemName[];
   detected_bpm: number;
   beat_offset_sec?: number;
+  mixer_settings?: MixerSettings | null;
   created_at: string;
 };
 
@@ -32,6 +33,7 @@ type ActiveMixerTrack = {
   stems: StemName[];
   bpm: number;
   beatOffsetSec: number;
+  settings?: MixerSettings | null;
 };
 
 const ACTIVE_TRACK_STORAGE_KEY = "stem_mixer_active_track_v1";
@@ -50,6 +52,7 @@ function readInitialActiveTrack(): ActiveMixerTrack | null {
       bpm: typeof parsed.bpm === "number" ? parsed.bpm : 120,
       beatOffsetSec:
         typeof parsed.beatOffsetSec === "number" ? parsed.beatOffsetSec : 0,
+      settings: parsed.settings ?? null,
     };
   } catch {
     return null;
@@ -67,6 +70,8 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
 
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
+  // Mixer baru ditampilkan setelah library selesai dimuat, supaya setelan terakhir ikut terbaca
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [savingTitleId, setSavingTitleId] = useState<string | null>(null);
@@ -106,12 +111,16 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
                 typeof match.beat_offset_sec === "number"
                   ? match.beat_offset_sec
                   : currentActive.beatOffsetSec,
+              settings: match.mixer_settings ?? null,
             });
           }
         }
       })
       .catch(() => {
         // Abaikan error sesaat
+      })
+      .finally(() => {
+        if (active) setLibraryLoaded(true);
       });
 
     return () => {
@@ -141,6 +150,7 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
               typeof match.beat_offset_sec === "number"
                 ? match.beat_offset_sec
                 : currentActive.beatOffsetSec,
+            settings: match.mixer_settings ?? null,
           });
         }
       }
@@ -198,6 +208,7 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
             stems: data.stems,
             bpm: bpmVal,
             beatOffsetSec: offsetVal,
+            settings: null,
           });
           setLibrary((prev) => [
             newEntry,
@@ -265,6 +276,31 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
     [apiUrl],
   );
 
+  // Simpan setelan mixer terakhir (volume, pan, solo/mute, metronome, dll.) ke stem_library.json
+  const handlePersistSettingsToLibrary = useCallback(
+    async (targetJobId: string, settings: MixerSettings) => {
+      setLibrary((prev) =>
+        prev.map((x) =>
+          x.job_id === targetJobId ? { ...x, mixer_settings: settings } : x,
+        ),
+      );
+      const currentActive = activeTrackRef.current;
+      if (currentActive && currentActive.jobId === targetJobId) {
+        activeTrackRef.current = { ...currentActive, settings };
+      }
+      try {
+        await fetch(`${apiUrl}/stem-library/${targetJobId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mixer_settings: settings }),
+        });
+      } catch {
+        // Abaikan error sesaat
+      }
+    },
+    [apiUrl],
+  );
+
   async function handleSeparate(e: React.FormEvent) {
     e.preventDefault();
     if (sourceType === "file" && !file) return;
@@ -297,6 +333,7 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
       bpm: item.detected_bpm ?? 120,
       beatOffsetSec:
         typeof item.beat_offset_sec === "number" ? item.beat_offset_sec : 0,
+      settings: item.mixer_settings ?? null,
     });
   }
 
@@ -647,7 +684,7 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
       </div>
 
       {/* Mixer Aktif */}
-      {activeTrack && activeTrack.stems.length > 0 && (
+      {activeTrack && libraryLoaded && activeTrack.stems.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-mono text-emerald-400">
@@ -661,7 +698,9 @@ export default function StemMixerTab({ apiUrl }: { apiUrl: string }) {
             stems={activeTrack.stems}
             initialBpm={activeTrack.bpm}
             initialBeatOffset={activeTrack.beatOffsetSec}
+            initialSettings={activeTrack.settings ?? null}
             onSyncChange={handlePersistSyncToLibrary}
+            onSettingsChange={handlePersistSettingsToLibrary}
           />
         </div>
       )}

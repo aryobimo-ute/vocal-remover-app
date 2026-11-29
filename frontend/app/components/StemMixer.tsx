@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type StemName = "drums" | "bass" | "guitar" | "piano" | "other" | "vocals";
 
@@ -47,6 +47,54 @@ function createInitialTracks(): Record<StemName, TrackControl> {
     piano: { ...DEFAULT_TRACK },
     other: { ...DEFAULT_TRACK },
     vocals: { ...DEFAULT_TRACK },
+  };
+}
+
+// Setelan mixer yang disimpan ke stem_library.json (per lagu)
+export type MixerSettings = {
+  masterStemsVolume: number;
+  tracks: Partial<Record<StemName, TrackControl>>;
+  playbackRate: number;
+  metroEnabled: boolean;
+  metroVolume: number;
+  metroPan: number;
+  gateEnabled: boolean;
+  customStart: number | null;
+};
+
+function clampNum(v: unknown, lo: number, hi: number, d: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(hi, Math.max(lo, v))
+    : d;
+}
+
+function readSettings(s?: Partial<MixerSettings> | null) {
+  const tracks = createInitialTracks();
+  for (const k of Object.keys(tracks) as StemName[]) {
+    const t = s?.tracks?.[k];
+    if (t) {
+      tracks[k] = {
+        volume: clampNum(t.volume, 0, 1.5, 1),
+        pan: clampNum(t.pan, -1, 1, 0),
+        muted: Boolean(t.muted),
+        solo: Boolean(t.solo),
+      };
+    }
+  }
+  return {
+    masterStemsVolume: clampNum(s?.masterStemsVolume, 0, 1.5, 1),
+    tracks,
+    playbackRate: PLAYBACK_RATES.includes(s?.playbackRate as number)
+      ? (s?.playbackRate as number)
+      : 1,
+    metroEnabled: Boolean(s?.metroEnabled),
+    metroVolume: clampNum(s?.metroVolume, 0, METRO_MAX_VOLUME, 0.5),
+    metroPan: clampNum(s?.metroPan, -1, 1, 0),
+    gateEnabled: s?.gateEnabled ?? true,
+    customStart:
+      typeof s?.customStart === "number" && Number.isFinite(s.customStart)
+        ? s.customStart
+        : null,
   };
 }
 
@@ -190,15 +238,22 @@ export default function StemMixer({
   stems,
   initialBpm = 120,
   initialBeatOffset = 0,
+  initialSettings = null,
   onSyncChange,
+  onSettingsChange,
 }: {
   apiUrl: string;
   jobId: string;
   stems: StemName[];
   initialBpm?: number;
   initialBeatOffset?: number;
+  initialSettings?: MixerSettings | null;
   onSyncChange?: (jobId: string, bpm: number, beatOffsetSec: number) => void;
+  onSettingsChange?: (jobId: string, settings: MixerSettings) => void;
 }) {
+  // Nilai awal setelan dibaca sekali saat mixer dibuat (komponen di-remount lewat key=jobId)
+  const [seed] = useState(() => readSettings(initialSettings));
+
   const [buffers, setBuffers] = useState<
     Partial<Record<StemName, AudioBuffer>>
   >({});
@@ -207,27 +262,32 @@ export default function StemMixer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [playbackRate, setPlaybackRate] = useState<number>(seed.playbackRate);
   const [beatFlash, setBeatFlash] = useState<"none" | "down" | "beat">("none");
 
   // Master volume khusus 6 stem (terpisah dari metronome)
-  const [masterStemsVolume, setMasterStemsVolume] = useState<number>(1);
+  const [masterStemsVolume, setMasterStemsVolume] = useState<number>(
+    seed.masterStemsVolume,
+  );
 
-  const [tracks, setTracks] =
-    useState<Record<StemName, TrackControl>>(createInitialTracks);
+  const [tracks, setTracks] = useState<Record<StemName, TrackControl>>(
+    seed.tracks,
+  );
 
   // Metronome + sinkronisasi fase ketukan drum (beatOffsetSec)
-  const [metroEnabled, setMetroEnabled] = useState(false);
+  const [metroEnabled, setMetroEnabled] = useState(seed.metroEnabled);
   const [bpm, setBpm] = useState<number>(initialBpm);
   const [beatOffsetSec, setBeatOffsetSec] = useState<number>(initialBeatOffset);
-  const [metroVolume, setMetroVolume] = useState(0.5);
-  const [metroPan, setMetroPan] = useState(0);
+  const [metroVolume, setMetroVolume] = useState(seed.metroVolume);
+  const [metroPan, setMetroPan] = useState(seed.metroPan);
   const [exporting, setExporting] = useState(false);
 
   // Metronome baru mulai saat lagu masuk (bukan dari detik 0 / saat hening)
-  const [gateEnabled, setGateEnabled] = useState(true);
+  const [gateEnabled, setGateEnabled] = useState(seed.gateEnabled);
   const [musicStartAuto, setMusicStartAuto] = useState(0);
-  const [customStart, setCustomStart] = useState<number | null>(null);
+  const [customStart, setCustomStart] = useState<number | null>(
+    seed.customStart,
+  );
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeMsg, setAnalyzeMsg] = useState<string | null>(null);
 
@@ -243,8 +303,8 @@ export default function StemMixer({
   const tapTimesRef = useRef<number[]>([]);
   const bpmRef = useRef<number>(initialBpm);
   const beatOffsetRef = useRef<number>(initialBeatOffset);
-  const rateRef = useRef<number>(1);
-  const masterStemsVolRef = useRef<number>(1);
+  const rateRef = useRef<number>(seed.playbackRate);
+  const masterStemsVolRef = useRef<number>(seed.masterStemsVolume);
   const tracksRef = useRef<Record<StemName, TrackControl>>(tracks);
   const metroRef = useRef({
     enabled: metroEnabled,
@@ -316,6 +376,63 @@ export default function StemMixer({
       pan: metroPan,
     };
   }, [metroEnabled, metroVolume, metroPan]);
+
+  // ===== Auto-simpan setelan mixer terakhir ke library (stem_library.json) =====
+  const settingsSnapshot = useMemo<MixerSettings>(
+    () => ({
+      masterStemsVolume,
+      tracks,
+      playbackRate,
+      metroEnabled,
+      metroVolume,
+      metroPan,
+      gateEnabled,
+      customStart,
+    }),
+    [
+      masterStemsVolume,
+      tracks,
+      playbackRate,
+      metroEnabled,
+      metroVolume,
+      metroPan,
+      gateEnabled,
+      customStart,
+    ],
+  );
+  const lastSavedSettingsRef = useRef<string>(JSON.stringify(settingsSnapshot));
+  const latestSettingsRef = useRef<MixerSettings>(settingsSnapshot);
+  const onSettingsRef = useRef(onSettingsChange);
+
+  useEffect(() => {
+    onSettingsRef.current = onSettingsChange;
+  }, [onSettingsChange]);
+
+  useEffect(() => {
+    latestSettingsRef.current = settingsSnapshot;
+  }, [settingsSnapshot]);
+
+  // Simpan 0,6 dtk setelah perubahan terakhir (tidak spam saat menggeser slider)
+  useEffect(() => {
+    const json = JSON.stringify(settingsSnapshot);
+    if (json === lastSavedSettingsRef.current) return;
+    const t = window.setTimeout(() => {
+      lastSavedSettingsRef.current = json;
+      onSettingsRef.current?.(jobId, settingsSnapshot);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [settingsSnapshot, jobId]);
+
+  // Simpan sisa perubahan yang belum terkirim saat mixer ditutup / pindah tab / ganti lagu
+  useEffect(() => {
+    return () => {
+      const json = JSON.stringify(latestSettingsRef.current);
+      if (json !== lastSavedSettingsRef.current) {
+        lastSavedSettingsRef.current = json;
+        onSettingsRef.current?.(jobId, latestSettingsRef.current);
+      }
+    };
+  }, [jobId]);
 
   const clearScheduledClicks = useCallback(() => {
     scheduledOscsRef.current.forEach((osc) => {

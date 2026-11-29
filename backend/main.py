@@ -72,10 +72,45 @@ ANALYSIS_SR = 22050
 ANALYSIS_HOP = 128
 
 
+def _num(v, lo: float, hi: float, default: float) -> float:
+    try:
+        f = float(v)
+        return max(lo, min(hi, f)) if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def clean_mixer_settings(raw: dict) -> dict:
+    """Whitelist + clamp supaya file JSON tidak berisi data sembarangan."""
+    tracks_in = raw.get("tracks") if isinstance(raw.get("tracks"), dict) else {}
+    tracks: dict = {}
+    for s in STEMS_6S:
+        t = tracks_in.get(s)
+        if isinstance(t, dict):
+            tracks[s] = {
+                "volume": round(_num(t.get("volume"), 0, 1.5, 1.0), 3),
+                "pan": round(_num(t.get("pan"), -1, 1, 0.0), 3),
+                "muted": bool(t.get("muted", False)),
+                "solo": bool(t.get("solo", False)),
+            }
+    custom = raw.get("customStart")
+    return {
+        "masterStemsVolume": round(_num(raw.get("masterStemsVolume"), 0, 1.5, 1.0), 3),
+        "tracks": tracks,
+        "playbackRate": _num(raw.get("playbackRate"), 0.25, 4, 1.0),
+        "metroEnabled": bool(raw.get("metroEnabled", False)),
+        "metroVolume": round(_num(raw.get("metroVolume"), 0, 10, 0.5), 3),
+        "metroPan": round(_num(raw.get("metroPan"), -1, 1, 0.0), 3),
+        "gateEnabled": bool(raw.get("gateEnabled", True)),
+        "customStart": round(_num(custom, 0, 36000, 0.0), 3) if custom is not None else None,
+    }
+
+
 class LibraryUpdateRequest(BaseModel):
     title: Optional[str] = None
     beat_offset_sec: Optional[float] = None
     detected_bpm: Optional[float] = None
+    mixer_settings: Optional[dict] = None
 
 
 def _read_library_unlocked() -> list[dict]:
@@ -115,6 +150,7 @@ def update_stem_in_library(
     beat_offset_sec: Optional[float] = None,
     detected_bpm: Optional[float] = None,
     analysis_version: Optional[int] = None,
+    mixer_settings: Optional[dict] = None,
 ) -> Optional[dict]:
     with library_lock:
         items = _read_library_unlocked()
@@ -127,6 +163,8 @@ def update_stem_in_library(
                     item["beat_offset_sec"] = round(float(beat_offset_sec), 3)
                 if detected_bpm is not None and math.isfinite(detected_bpm):
                     item["detected_bpm"] = round(float(max(40.0, min(240.0, detected_bpm))), 2)
+                if mixer_settings is not None:
+                    item["mixer_settings"] = clean_mixer_settings(mixer_settings)
                 # Setiap penulisan sinkron (otomatis maupun manual dari user) dianggap versi terbaru
                 # supaya setelan manual user tidak ditimpa deteksi ulang otomatis.
                 if analysis_version is not None:
@@ -1238,6 +1276,7 @@ def update_stem_library_item(job_id: str, payload: LibraryUpdateRequest):
         new_title=cleaned_title,
         beat_offset_sec=payload.beat_offset_sec,
         detected_bpm=payload.detected_bpm,
+        mixer_settings=payload.mixer_settings,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Item library tidak ditemukan.")
