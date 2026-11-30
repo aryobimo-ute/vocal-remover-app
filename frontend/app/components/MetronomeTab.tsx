@@ -36,6 +36,14 @@ export default function MetronomeTab() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(-1);
 
+  // Speed trainer: BPM naik/turun bertahap tiap N birama sampai target
+  const [trainerEnabled, setTrainerEnabled] = useState(false);
+  const [trainerBars, setTrainerBars] = useState(4);
+  const [trainerStep, setTrainerStep] = useState(5);
+  const [trainerTarget, setTrainerTarget] = useState(160);
+  const [trainerStartBpm, setTrainerStartBpm] = useState<number | null>(null);
+  const [trainerNote, setTrainerNote] = useState<string | null>(null);
+
   // Nilai terbaru dibaca scheduler lewat ref agar perubahan terasa langsung
   const bpmRef = useRef(bpm);
   const beatsRef = useRef(beatsPerBar);
@@ -51,6 +59,11 @@ export default function MetronomeTab() {
   const nextTickTimeRef = useRef(0);
   const tickIndexRef = useRef(0);
   const tapTimesRef = useRef<number[]>([]);
+  const trainerEnabledRef = useRef(trainerEnabled);
+  const trainerBarsRef = useRef(trainerBars);
+  const trainerStepRef = useRef(trainerStep);
+  const trainerTargetRef = useRef(trainerTarget);
+  const barsSinceChangeRef = useRef(0);
 
   useEffect(() => {
     bpmRef.current = bpm;
@@ -59,6 +72,13 @@ export default function MetronomeTab() {
     accentRef.current = accentFirst;
     soundRef.current = sound;
   }, [bpm, beatsPerBar, subdivision, accentFirst, sound]);
+
+  useEffect(() => {
+    trainerEnabledRef.current = trainerEnabled;
+    trainerBarsRef.current = trainerBars;
+    trainerStepRef.current = trainerStep;
+    trainerTargetRef.current = trainerTarget;
+  }, [trainerEnabled, trainerBars, trainerStep, trainerTarget]);
 
   useEffect(() => {
     if (gainRef.current) gainRef.current.gain.value = volume;
@@ -135,6 +155,37 @@ export default function MetronomeTab() {
 
       playTick(when, kind);
 
+      // Speed trainer: setiap N birama penuh, tempo berubah satu langkah menuju target
+      if (
+        subPos === 0 &&
+        beatPos === 0 &&
+        idx > 0 &&
+        trainerEnabledRef.current
+      ) {
+        barsSinceChangeRef.current += 1;
+        if (barsSinceChangeRef.current >= trainerBarsRef.current) {
+          barsSinceChangeRef.current = 0;
+          const cur = bpmRef.current;
+          const target = trainerTargetRef.current;
+          if (cur !== target) {
+            const stepSize = Math.max(1, trainerStepRef.current);
+            const next =
+              cur < target
+                ? Math.min(target, cur + stepSize)
+                : Math.max(target, cur - stepSize);
+            bpmRef.current = next;
+            const trainerDelayMs = Math.max(0, (when - ctx.currentTime) * 1000);
+            const tt = setTimeout(() => {
+              setBpm(next);
+              setTrainerNote(
+                next === target ? `Target ${target} BPM tercapai` : null,
+              );
+            }, trainerDelayMs);
+            visualTimeoutsRef.current.push(tt);
+          }
+        }
+      }
+
       if (subPos === 0) {
         const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
         const t = setTimeout(() => setCurrentBeat(beatPos), delayMs);
@@ -182,6 +233,9 @@ export default function MetronomeTab() {
     if (ctx.state === "suspended") await ctx.resume();
 
     tickIndexRef.current = 0;
+    barsSinceChangeRef.current = 0;
+    setTrainerStartBpm(trainerEnabledRef.current ? bpmRef.current : null);
+    setTrainerNote(null);
     nextTickTimeRef.current = ctx.currentTime + 0.06;
     scheduler();
     timerRef.current = setInterval(scheduler, LOOKAHEAD_MS);
@@ -418,6 +472,102 @@ export default function MetronomeTab() {
             className="w-full accent-emerald-500"
           />
         </label>
+      </div>
+
+      {/* Speed Trainer */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-zinc-100">
+            Speed Trainer
+          </span>
+          <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={trainerEnabled}
+              onChange={(e) => setTrainerEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            <span>Aktifkan</span>
+          </label>
+        </div>
+        <p className="text-xs text-zinc-400">
+          Mulai dari BPM di atas, lalu tempo berubah bertahap sampai target.
+          Cocok untuk melatih lagu atau scale dari lambat ke cepat.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <label className="space-y-1">
+            <span className="block text-zinc-400">Ubah tiap (birama)</span>
+            <input
+              type="number"
+              min={1}
+              max={64}
+              value={trainerBars}
+              disabled={!trainerEnabled}
+              onChange={(e) =>
+                setTrainerBars(
+                  Math.max(
+                    1,
+                    Math.min(64, Math.round(Number(e.target.value) || 1)),
+                  ),
+                )
+              }
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-zinc-100 disabled:opacity-50"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-zinc-400">Langkah (BPM)</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={trainerStep}
+              disabled={!trainerEnabled}
+              onChange={(e) =>
+                setTrainerStep(
+                  Math.max(
+                    1,
+                    Math.min(50, Math.round(Number(e.target.value) || 1)),
+                  ),
+                )
+              }
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-zinc-100 disabled:opacity-50"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-zinc-400">Target BPM</span>
+            <input
+              type="number"
+              min={MIN_BPM}
+              max={MAX_BPM}
+              value={trainerTarget}
+              disabled={!trainerEnabled}
+              onChange={(e) =>
+                setTrainerTarget(clampBpm(Number(e.target.value)))
+              }
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-zinc-100 disabled:opacity-50"
+            />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {trainerEnabled && (
+            <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-emerald-400">
+              {bpm} → {trainerTarget} BPM, {trainerStep >= 0 ? "±" : ""}
+              {trainerStep} tiap {trainerBars} birama
+            </span>
+          )}
+          {trainerNote && <span className="text-amber-300">{trainerNote}</span>}
+          {!isPlaying &&
+            trainerStartBpm !== null &&
+            trainerStartBpm !== bpm && (
+              <button
+                type="button"
+                onClick={() => setBpm(trainerStartBpm)}
+                className="rounded-md border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
+              >
+                Kembali ke BPM awal ({trainerStartBpm})
+              </button>
+            )}
+        </div>
       </div>
 
       <p className="text-xs text-zinc-500">

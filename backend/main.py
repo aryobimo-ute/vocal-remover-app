@@ -80,6 +80,9 @@ def _num(v, lo: float, hi: float, default: float) -> float:
         return default
 
 
+MAX_USER_PRESETS = 12
+
+
 def clean_mixer_settings(raw: dict) -> dict:
     """Whitelist + clamp supaya file JSON tidak berisi data sembarangan."""
     tracks_in = raw.get("tracks") if isinstance(raw.get("tracks"), dict) else {}
@@ -94,6 +97,41 @@ def clean_mixer_settings(raw: dict) -> dict:
                 "solo": bool(t.get("solo", False)),
             }
     custom = raw.get("customStart")
+
+    # --- Fitur baru: loop A-B, pitch (transpose), preset buatan pengguna ---
+    loop_a_raw, loop_b_raw = raw.get("loopA"), raw.get("loopB")
+    loop_a = round(_num(loop_a_raw, 0, 36000, 0.0), 3) if loop_a_raw is not None else None
+    loop_b = round(_num(loop_b_raw, 0, 36000, 0.0), 3) if loop_b_raw is not None else None
+    if loop_a is None or loop_b is None or loop_b <= loop_a:
+        loop_a, loop_b = None, None
+
+    user_presets: list = []
+    presets_in = raw.get("userPresets")
+    if isinstance(presets_in, list):
+        for p in presets_in[:MAX_USER_PRESETS]:
+            if not isinstance(p, dict):
+                continue
+            name = str(p.get("name", "")).strip()[:40]
+            if not name:
+                continue
+            p_tracks_in = p.get("tracks") if isinstance(p.get("tracks"), dict) else {}
+            p_tracks: dict = {}
+            for s in STEMS_6S:
+                t = p_tracks_in.get(s)
+                if isinstance(t, dict):
+                    p_tracks[s] = {
+                        "volume": round(_num(t.get("volume"), 0, 1.5, 1.0), 3),
+                        "pan": round(_num(t.get("pan"), -1, 1, 0.0), 3),
+                        "muted": bool(t.get("muted", False)),
+                        "solo": bool(t.get("solo", False)),
+                    }
+            user_presets.append(
+                {
+                    "name": name,
+                    "masterStemsVolume": round(_num(p.get("masterStemsVolume"), 0, 1.5, 1.0), 3),
+                    "tracks": p_tracks,
+                }
+            )
     return {
         "masterStemsVolume": round(_num(raw.get("masterStemsVolume"), 0, 1.5, 1.0), 3),
         "tracks": tracks,
@@ -103,6 +141,11 @@ def clean_mixer_settings(raw: dict) -> dict:
         "metroPan": round(_num(raw.get("metroPan"), -1, 1, 0.0), 3),
         "gateEnabled": bool(raw.get("gateEnabled", True)),
         "customStart": round(_num(custom, 0, 36000, 0.0), 3) if custom is not None else None,
+        "pitchSemitones": int(round(_num(raw.get("pitchSemitones"), -6, 6, 0.0))),
+        "loopEnabled": bool(raw.get("loopEnabled", False)) and loop_a is not None,
+        "loopA": loop_a,
+        "loopB": loop_b,
+        "userPresets": user_presets,
     }
 
 
@@ -1329,6 +1372,188 @@ def delete_stem_library_item(job_id: str):
     if not removed and not job_dir.exists():
         raise HTTPException(status_code=404, detail="Item library tidak ditemukan.")
     return {"deleted": True, "job_id": safe_id}
+
+
+# ===================== DETEKSI KEY (NADA DASAR) =====================
+# Profil Krumhansl-Kessler untuk memperkirakan nada dasar dari chroma.
+_KS_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+_KS_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+_KEY_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def detect_musical_key(job_dir: Path) -> dict:
+    """Perkirakan key dari stem harmonik (bass, piano, gitar, other); fallback ke mix asli."""
+    stem_dir = job_dir / "demucs_out" / "htdemucs_6s" / "source"
+    signals = []
+    for name in ("bass", "piano", "guitar", "other"):
+        p = stem_dir / f"{name}.wav"
+        if p.exists():
+            y, _ = librosa.load(str(p), sr=ANALYSIS_SR, mono=True, duration=300)
+            signals.append(y)
+
+    if signals:
+        n = min(len(y) for y in signals)
+        y = np.sum([y[:n] for y in signals], axis=0)
+    else:
+        mix = job_dir / "source.wav"
+        if not mix.exists():
+            raise RuntimeError("File audio lagu tidak ditemukan.")
+        y, _ = librosa.load(str(mix), sr=ANALYSIS_SR, mono=True, duration=300)
+
+    if y.size == 0 or float(np.max(np.abs(y))) < 1e-4:
+        raise RuntimeError("Audio terlalu hening untuk mendeteksi key.")
+
+    chroma = librosa.feature.chroma_cqt(y=y, sr=ANALYSIS_SR, hop_length=2048)
+    profile = chroma.mean(axis=1)
+    if float(np.std(profile)) == 0.0:
+        raise RuntimeError("Tidak ada informasi nada yang cukup untuk mendeteksi key.")
+
+    best = None
+    for mode, prof in (("major", _KS_MAJOR), ("minor", _KS_MINOR)):
+        for tonic in range(12):
+            r = float(np.corrcoef(profile, np.roll(prof, tonic))[0, 1])
+            if best is None or r > best[0]:
+                best = (r, tonic, mode)
+
+    r, tonic, mode = best
+    relative_idx = (tonic + 9) % 12 if mode == "major" else (tonic + 3) % 12
+    relative_mode = "minor" if mode == "major" else "major"
+    return {
+        "tonic_index": int(tonic),
+        "mode": mode,
+        "label": f"{_KEY_NAMES[tonic]} {mode}",
+        "relative_label": f"{_KEY_NAMES[relative_idx]} {relative_mode}",
+        "confidence": round(max(0.0, min(1.0, r)), 3),
+    }
+
+
+@app.get("/stem-library/{job_id}/key")
+def get_stem_key(job_id: str):
+    safe_id = os.path.basename(job_id)
+    path = BASE_DIR / safe_id / "key.json"
+    if path.exists():
+        try:
+            return {"key": json.loads(path.read_text(encoding="utf-8"))}
+        except Exception:
+            pass
+    return {"key": None}
+
+
+@app.post("/stem-library/{job_id}/key")
+def detect_stem_key(job_id: str, force: bool = False):
+    """Deteksi key (hanya beberapa detik, tidak perlu job latar belakang) lalu simpan ke key.json."""
+    safe_id = os.path.basename(job_id)
+    job_dir = BASE_DIR / safe_id
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail="Folder lagu tidak ditemukan.")
+    path = job_dir / "key.json"
+    if path.exists() and not force:
+        try:
+            return {"key": json.loads(path.read_text(encoding="utf-8"))}
+        except Exception:
+            pass
+    try:
+        result = detect_musical_key(job_dir)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Gagal mendeteksi key: {exc}")
+    path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return {"key": result}
+
+
+# ===================== LIRIK KARAOKE UNTUK MIXER (TAB 2) =====================
+ALLOWED_LYRIC_LANGS = {"auto", "id", "en", "ja", "ko", "zh", "es", "ar", "ms"}
+lyrics_state: dict[str, dict] = {}
+lyrics_lock = threading.Lock()
+
+
+def _lyrics_path(job_id: str) -> Path:
+    return BASE_DIR / job_id / "lyrics.json"
+
+
+def run_lyrics_job(job_id: str, language: str):
+    """Transkripsi stem vokal (Faster-Whisper, kata per kata) lalu simpan ke lyrics.json."""
+    try:
+        vocal = BASE_DIR / job_id / "demucs_out" / "htdemucs_6s" / "source" / "vocals.wav"
+        if not vocal.exists():
+            raise RuntimeError("Stem vokal tidak ditemukan.")
+        model = get_whisper_model()
+        lang: Optional[str] = None if language == "auto" else language
+        if lang is None:
+            lang = detect_sung_language(model, vocal)
+        # Kunci job palsu agar tidak menimpa status job pemisahan stem di dict `jobs`
+        words = transcribe_words(f"lyrics-{job_id}", model, vocal, lang)
+        lines = []
+        for cue in build_cues(words):
+            lines.append(
+                {
+                    "start": round(cue[0]["start"], 3),
+                    "end": round(cue[-1]["end"], 3),
+                    "words": [
+                        {"start": round(w["start"], 3), "end": round(w["end"], 3), "text": w["text"]}
+                        for w in cue
+                    ],
+                }
+            )
+        payload = {
+            "language": lang or "auto",
+            "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "lines": lines,
+        }
+        _lyrics_path(job_id).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with lyrics_lock:
+            lyrics_state[job_id] = {"status": "ready"}
+    except Exception as exc:
+        print(f"[LYRICS] gagal untuk {job_id[:8]}: {exc}", flush=True)
+        with lyrics_lock:
+            lyrics_state[job_id] = {"status": "error", "error": str(exc)}
+
+
+def _lyrics_response(safe_id: str) -> dict:
+    with lyrics_lock:
+        state = lyrics_state.get(safe_id)
+    if state and state.get("status") == "processing":
+        return {"status": "processing"}
+    path = _lyrics_path(safe_id)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return {"status": "ready", **data}
+        except Exception:
+            pass
+    if state and state.get("status") == "error":
+        return {"status": "error", "error": state.get("error", "Transkripsi lirik gagal.")}
+    return {"status": "none"}
+
+
+@app.get("/stem-library/{job_id}/lyrics")
+def get_stem_lyrics(job_id: str):
+    return _lyrics_response(os.path.basename(job_id))
+
+
+@app.post("/stem-library/{job_id}/lyrics")
+def start_stem_lyrics(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    language: str = "auto",
+    force: bool = False,
+):
+    safe_id = os.path.basename(job_id)
+    vocal = BASE_DIR / safe_id / "demucs_out" / "htdemucs_6s" / "source" / "vocals.wav"
+    if not vocal.exists():
+        raise HTTPException(status_code=404, detail="Stem vokal lagu ini tidak ditemukan.")
+    lang = language if language in ALLOWED_LYRIC_LANGS else "auto"
+
+    with lyrics_lock:
+        state = lyrics_state.get(safe_id)
+        if state and state.get("status") == "processing":
+            return {"status": "processing"}
+        if _lyrics_path(safe_id).exists() and not force:
+            pass  # kembalikan hasil tersimpan di bawah
+        else:
+            lyrics_state[safe_id] = {"status": "processing"}
+            background_tasks.add_task(run_lyrics_job, safe_id, lang)
+            return {"status": "processing"}
+    return _lyrics_response(safe_id)
 
 
 @app.get("/status/{job_id}")

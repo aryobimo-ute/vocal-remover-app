@@ -25,11 +25,15 @@ Aplikasi web lokal berbasis **FastAPI (Python)** dan **Next.js (TypeScript / Tai
      - Kontrol tiap _stem_: **Volume**, **Panning (Kiri/Kanan)**, **Solo (`S`)**, dan **Mute (`M`)**.
      - **Metronome** terpisah: _toggle_ aktif/nonaktif, **BPM** (auto/manual), **Tap BPM**, **Pas Beat di Posisi Ini** + **Geser Ketukan (Beat Grid)** untuk menyelaraskan fase ketukan dengan lagu/drum, **Volume Metronome**, dan **Panning Metronome**.
      - Tombol **Reset BPM** dan **Reset Semua** untuk mengembalikan kontrol ke kondisi awal.
-     - Tombol **Download Hasil Mix (.wav)** yang me-render _mix_ aktif + _metronome_ (jika aktif) menggunakan `OfflineAudioContext`.
+     - Tombol **Download Hasil Mix (.wav)** yang me-render _mix_ aktif + _metronome_ (jika aktif) menggunakan `OfflineAudioContext` (termasuk _pitch shift_ bila aktif).
+   - **Loop A-B:** _Set A_ / _Set B_ di posisi playhead, `B = A + N birama`, _snap_ ke beat grid, sorotan rentang di timeline. Audio memakai `source.loop` + `loopStart/loopEnd` (mulus, tanpa celah); posisi lagu dihitung lewat `mapLoopPos`, dan metronome dijadwalkan per segmen sebelum/sesudah titik bungkus (`loopRef`, `loopSchedUntilRef`). Loop hanya aktif bila pemutaran dimulai sebelum titik B.
+   - **Preset Mixer:** preset bawaan (Minus Drum/Bass/Gitar/Piano, Karaoke, Vokal Saja, Ritme) hanya mengubah Solo/Mute; preset buatan pengguna (maks. 12) menyimpan volume, pan, solo/mute, dan master volume; bisa dipakai, diperbarui (tombol ↻), dihapus, atau ditimpa dengan menyimpan nama yang sama.
+   - **Transpose (Pitch Shift) ±6 semitone + Deteksi Key:** pitch shifter granular berupa `AudioWorklet` (dimuat lewat Blob URL, `createPitchNode`) yang dipasang hanya pada `masterStemsGain` saat semitone ≠ 0; metronome tetap terpisah (diberi `DelayNode` kompensasi latensi). `createPitchNode` mencoba `AudioWorklet` dulu (hanya tersedia di localhost/HTTPS); jika tidak ada, otomatis memakai mode kompatibilitas `ScriptProcessorNode` dengan DSP yang sama (`createPitchCompatNode`, main thread, latensi tambahan dikompensasi di jalur metronome). Key dideteksi backend (`librosa` chroma + profil Krumhansl-Kessler) dan di-cache di `key.json`.
+   - **Lirik Karaoke:** transkripsi stem `vocals` memakai `transcribe_words` + `build_cues` (sama dengan Tab 1) lewat `BackgroundTasks` + polling, hasil di-cache di `lyrics.json`; tampilan 3 baris berjalan per kata + daftar lengkap yang bisa diklik untuk loncat.
 
 3. **Tab 3 — Metronome (`MetronomeTab.tsx`):**
    - Metronome **mandiri**, sepenuhnya di frontend (Web Audio API), tanpa endpoint backend dan tidak terhubung dengan metronome di `StemMixer.tsx`.
-   - Kontrol: **BPM** `20–300` (input angka, slider, tombol +/−, **Tap BPM**), **ketukan per birama** (1–12), **aksen ketukan pertama**, **subdivisi** (tanpa / 1/8 / triplet / 1/16), **suara** (`click` / `wood` / `beep`), **volume**, **panning**, tombol **Mulai/Berhenti** dan **Reset**, serta indikator ketukan visual.
+   - Kontrol: **BPM** `20–300` (input angka, slider, tombol +/−, **Tap BPM**), **ketukan per birama** (1–12), **aksen ketukan pertama**, **subdivisi** (tanpa / 1/8 / triplet / 1/16), **suara** (`click` / `wood` / `beep`), **volume**, **panning**, tombol **Mulai/Berhenti** dan **Reset**, serta indikator ketukan visual, plus **Speed Trainer** (BPM berubah bertahap tiap N birama menuju target; perubahan diterapkan di scheduler pada awal birama).
    - Penjadwalan memakai _lookahead scheduler_ (`setInterval` 25 ms + `AudioContext.currentTime`) agar tempo stabil; nilai BPM/birama/subdivisi dibaca lewat `ref` sehingga perubahan langsung terasa saat bermain.
    - Metronome berhenti dan `AudioContext` ditutup saat tab dibuka-ulang/ditinggalkan (komponen _unmount_).
 
@@ -45,7 +49,7 @@ vocal-remover-app/
 ├── backend/
 │   ├── .venv/                   # Diabaikan di Git
 │   ├── work/                    # File sementara job, output & stem_library.json (diabaikan di Git)
-│   └── main.py                  # FastAPI endpoints, yt-dlp, ffmpeg, demucs, faster-whisper, librosa, stem_library.json
+│   └── main.py                  # FastAPI endpoints, yt-dlp, ffmpeg, demucs, faster-whisper, librosa, stem_library.json, key.json & lyrics.json per lagu
 └── frontend/
     ├── node_modules/            # Diabaikan di Git
     ├── .next/                   # Diabaikan di Git
@@ -73,6 +77,9 @@ vocal-remover-app/
    - Berikan `key` unik pada `<input type="file" />` vs `<input type="url" />` saat berpindah mode sumber input agar tidak memicu _uncontrolled to controlled_ warning.
 6. **Jaga kebersihan repository Git:** Pastikan tidak ada `.git` bersarang (_nested git repo_ di dalam `frontend/`) dan pastikan `.venv`, `node_modules`, serta `backend/work/` tetap masuk `.gitignore`.
 7. **Metronome Tab 3 bersifat mandiri:** Jangan menggabungkan `MetronomeTab.tsx` dengan state/audio graph `StemMixer.tsx` (`metroGain`, `metroPanner`). Jaga `AudioContext` hanya dibuat setelah aksi pengguna (klik Mulai) dan selalu dibersihkan saat _unmount_.
+8. **Setelan mixer baru harus didaftarkan di 4 tempat:** tipe `MixerSettings` + `readSettings` + `settingsSnapshot` di `StemMixer.tsx`, dan whitelist `clean_mixer_settings` di `main.py`. Jika backend tidak diperbarui, setelan baru tidak akan tersimpan ke `stem_library.json`.
+9. **Jangan mengubah jalur loop/pitch tanpa menguji metronome:** metronome bergantung pada anchor (`anchorCtxTimeRef`/`anchorSongTimeRef`), `mapLoopPos`, dan kompensasi latensi pitch; perubahan di sana mudah membuat ketukan bergeser.
+10. **Endpoint tambahan per lagu:** `GET/POST /stem-library/{job_id}/key` (deteksi sinkron beberapa detik, pengecualian dari aturan 2 seperti `reanalyze`) dan `GET/POST /stem-library/{job_id}/lyrics` (asinkron + polling). Menghapus lagu dari library ikut menghapus `key.json` & `lyrics.json`.
 
 ---
 
@@ -84,7 +91,7 @@ Salin dan sesuaikan template ini saat membuka sesi baru:
 >
 > Aturan penting:
 >
-> - Jangan merusak fitur yang sudah ada (Tab 1: Hapus Vokal & Subtitle, Tab 2: Library Lagu Terpisah + Pisah Instrumen 6-Stem + Live Mixer + Timeline + Master 6-Stem terpisah dari Metronome + Auto/Tap/Beat-Sync BPM + Download WAV, Tab 3: Metronome mandiri).
+> - Jangan merusak fitur yang sudah ada (Tab 1: Hapus Vokal & Subtitle, Tab 2: Library Lagu Terpisah + Pisah Instrumen 6-Stem + Live Mixer + Timeline + Master 6-Stem terpisah dari Metronome + Auto/Tap/Beat-Sync BPM + Download WAV + Loop A-B + Preset Mixer + Pitch/Key + Lirik Karaoke, Tab 3: Metronome mandiri + Speed Trainer).
 > - Berikan kode lengkap pada file yang diubah serta jelaskan dampak perubahannya.
 >
 > File terkait saat ini: `[sebutkan nama file, misal: StemMixer.tsx / main.py]`.
