@@ -3,6 +3,7 @@
 import { useState } from "react";
 import VocalSubtitleTab from "./components/VocalSubtitleTab";
 import StemMixerTab from "./components/StemMixerTab";
+import MetronomeTab from "./components/MetronomeTab";
 
 const API_URL =
   typeof window !== "undefined"
@@ -10,9 +11,9 @@ const API_URL =
     : "http://localhost:8000";
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<"vocal-subtitle" | "stem-mixer">(
-    "vocal-subtitle",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "vocal-subtitle" | "stem-mixer" | "metronome"
+  >("vocal-subtitle");
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6">
@@ -40,12 +41,25 @@ export default function HomePage() {
           >
             2. Pisah Instrumen &amp; Mixer
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("metronome")}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === "metronome"
+                ? "bg-emerald-600 text-white"
+                : "bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800"
+            }`}
+          >
+            3. Metronome
+          </button>
         </div>
 
         {activeTab === "vocal-subtitle" ? (
           <VocalSubtitleTab apiUrl={API_URL} />
-        ) : (
+        ) : activeTab === "stem-mixer" ? (
           <StemMixerTab apiUrl={API_URL} />
+        ) : (
+          <MetronomeTab />
         )}
       </div>
     </main>

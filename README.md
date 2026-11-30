@@ -4,6 +4,7 @@ Aplikasi web lokal untuk:
 
 1. **Hapus Vokal & Subtitle:** Menghapus vokal dari file lokal maupun link YouTube menggunakan Demucs (`htdemucs`), membuat _subtitle_ `.srt` dari trek vokal menggunakan Faster-Whisper, dan menggabungkan _hardsub_ + audio instrumental dengan FFmpeg (atau memilih hasil audio `.mp3` saja).
 2. **Pisah Instrumen & Mixer:** Memisahkan 6 _stem_ (`drums`, `bass`, `guitar`, `piano`, `other`, `vocals`) menggunakan `htdemucs_6s` dari file lokal maupun link YouTube (video otomatis dikonversi ke audio), menyimpan hasilnya ke **Library Lagu Terpisah** (`backend/work/stem_library.json`) agar bisa dibuka kembali di _mixer_ tanpa memproses ulang, mendeteksi tempo (BPM) secara otomatis dengan `librosa`, memutarnya secara _real-time_ di _browser_ dengan kontrol volume, _panning_ kiri/kanan, _solo_, _mute_, _metronome_ (auto BPM / manual, _tap BPM_, _beat grid sync_, volume, _panning_), timeline & kecepatan putar, serta _export_ hasil _mix_ ke `.wav`.
+3. **Metronome:** _Metronome_ mandiri (tanpa backend) berbasis Web Audio API dengan BPM `20–300` (input angka, slider, tombol +/−, _tap BPM_), pilihan ketukan per birama (1–12), aksen ketukan pertama, subdivisi (1/8, triplet, 1/16), pilihan suara (_click_, _wood block_, _beep_), volume, _panning_ kiri/kanan, serta indikator ketukan visual.
 
 ---
 
@@ -75,7 +76,7 @@ Aktifkan `.venv`:
   ```bash
   pip install --upgrade pip
   pip uninstall -y torch torchaudio torchvision
-  pip install torch torchaudio --index-url [https://download.pytorch.org/whl/cu124](https://download.pytorch.org/whl/cu124)
+  pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
   pip install fastapi uvicorn python-multipart demucs faster-whisper yt-dlp librosa
   ```
   Verifikasi bahwa GPU terbaca oleh PyTorch:
@@ -133,7 +134,8 @@ vocal-remover-app/
         └── components/
             ├── VocalSubtitleTab.tsx
             ├── StemMixerTab.tsx
-            └── StemMixer.tsx
+            ├── StemMixer.tsx
+            └── MetronomeTab.tsx
 ```
 
 ---

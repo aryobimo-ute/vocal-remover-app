@@ -27,6 +27,12 @@ Aplikasi web lokal berbasis **FastAPI (Python)** dan **Next.js (TypeScript / Tai
      - Tombol **Reset BPM** dan **Reset Semua** untuk mengembalikan kontrol ke kondisi awal.
      - Tombol **Download Hasil Mix (.wav)** yang me-render _mix_ aktif + _metronome_ (jika aktif) menggunakan `OfflineAudioContext`.
 
+3. **Tab 3 — Metronome (`MetronomeTab.tsx`):**
+   - Metronome **mandiri**, sepenuhnya di frontend (Web Audio API), tanpa endpoint backend dan tidak terhubung dengan metronome di `StemMixer.tsx`.
+   - Kontrol: **BPM** `20–300` (input angka, slider, tombol +/−, **Tap BPM**), **ketukan per birama** (1–12), **aksen ketukan pertama**, **subdivisi** (tanpa / 1/8 / triplet / 1/16), **suara** (`click` / `wood` / `beep`), **volume**, **panning**, tombol **Mulai/Berhenti** dan **Reset**, serta indikator ketukan visual.
+   - Penjadwalan memakai _lookahead scheduler_ (`setInterval` 25 ms + `AudioContext.currentTime`) agar tempo stabil; nilai BPM/birama/subdivisi dibaca lewat `ref` sehingga perubahan langsung terasa saat bermain.
+   - Metronome berhenti dan `AudioContext` ditutup saat tab dibuka-ulang/ditinggalkan (komponen _unmount_).
+
 ---
 
 ## 2. Struktur Folder & Tanggung Jawab File
@@ -46,18 +52,19 @@ vocal-remover-app/
     ├── package.json
     └── app/
         ├── layout.tsx           # Root layout (sertakan suppressHydrationWarning bila perlu ekstensi browser)
-        ├── page.tsx             # Wadah navigasi 2 tab (Tab 1: Hapus Vokal & Subtitle | Tab 2: Pisah Instrumen & Mixer)
+        ├── page.tsx             # Wadah navigasi 3 tab (Tab 1: Hapus Vokal & Subtitle | Tab 2: Pisah Instrumen & Mixer | Tab 3: Metronome)
         └── components/
             ├── VocalSubtitleTab.tsx
             ├── StemMixerTab.tsx
-            └── StemMixer.tsx
+            ├── StemMixer.tsx
+            └── MetronomeTab.tsx
 ```
 
 ---
 
 ## 3. Aturan Penting Saat Mengubah atau Menambah Kode
 
-1. **Jangan merusak fitur yang sudah berjalan:** Pertahankan pemisahan antara **Tab 1** dan **Tab 2**; jika menambah fitur baru, tambahkan secara modular tanpa menghapus fungsionalitas eksisting kecuali diminta eksplisit.
+1. **Jangan merusak fitur yang sudah berjalan:** Pertahankan pemisahan antara **Tab 1**, **Tab 2**, dan **Tab 3**; jika menambah fitur baru, tambahkan secara modular tanpa menghapus fungsionalitas eksisting kecuali diminta eksplisit.
 2. **Pemrosesan panjang harus asinkron (`BackgroundTasks` + polling status):** Jangan membuat _endpoint_ memblokir _request_ HTTP tanpa update status/log/persen.
 3. **Jalur audio 6 Stem vs Metronome harus terpisah:** `masterStemsGain` hanya mengatur 6 _stem_ (`drums`, `bass`, `guitar`, `piano`, `other`, `vocals`), sedangkan _metronome_ memakai `metroGain` dan `metroPanner` sendiri.
 4. **Pertahankan persistensi Library Stem:** Jangan menghapus penyimpanan `stem_library.json` atau _endpoint_ `/stem-library` saat mengubah alur `StemMixerTab.tsx` maupun `main.py`.
@@ -65,6 +72,7 @@ vocal-remover-app/
    - Jangan memanggil `setState` secara sinkron di dalam `useEffect` (gunakan _key_ komponen jika perlu _re-init_ state awal dari _prop_).
    - Berikan `key` unik pada `<input type="file" />` vs `<input type="url" />` saat berpindah mode sumber input agar tidak memicu _uncontrolled to controlled_ warning.
 6. **Jaga kebersihan repository Git:** Pastikan tidak ada `.git` bersarang (_nested git repo_ di dalam `frontend/`) dan pastikan `.venv`, `node_modules`, serta `backend/work/` tetap masuk `.gitignore`.
+7. **Metronome Tab 3 bersifat mandiri:** Jangan menggabungkan `MetronomeTab.tsx` dengan state/audio graph `StemMixer.tsx` (`metroGain`, `metroPanner`). Jaga `AudioContext` hanya dibuat setelah aksi pengguna (klik Mulai) dan selalu dibersihkan saat _unmount_.
 
 ---
 
@@ -76,7 +84,7 @@ Salin dan sesuaikan template ini saat membuka sesi baru:
 >
 > Aturan penting:
 >
-> - Jangan merusak fitur yang sudah ada (Tab 1: Hapus Vokal & Subtitle, Tab 2: Library Lagu Terpisah + Pisah Instrumen 6-Stem + Live Mixer + Timeline + Master 6-Stem terpisah dari Metronome + Auto/Tap/Beat-Sync BPM + Download WAV).
+> - Jangan merusak fitur yang sudah ada (Tab 1: Hapus Vokal & Subtitle, Tab 2: Library Lagu Terpisah + Pisah Instrumen 6-Stem + Live Mixer + Timeline + Master 6-Stem terpisah dari Metronome + Auto/Tap/Beat-Sync BPM + Download WAV, Tab 3: Metronome mandiri).
 > - Berikan kode lengkap pada file yang diubah serta jelaskan dampak perubahannya.
 >
 > File terkait saat ini: `[sebutkan nama file, misal: StemMixer.tsx / main.py]`.
