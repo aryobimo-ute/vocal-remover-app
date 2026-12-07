@@ -111,6 +111,27 @@ Buka aplikasi di _browser_ pada alamat:
 - **Frontend:** `http://localhost:3000`
 - **Backend API Docs:** `http://localhost:8000/docs`
 
+### Menjalankan dengan Sekali Klik di Windows
+
+Setelah setup backend, dependencies frontend, dan FFmpeg selesai, jalankan
+`start-app.bat` di folder utama proyek. Launcher akan membuka jendela backend
+dan frontend, lalu membuka aplikasi di browser setelah keduanya siap. Tidak
+perlu mengaktifkan virtual environment secara manual.
+
+Untuk membuat shortcut di desktop:
+
+1. Klik kanan `start-app.bat` di File Explorer, lalu pilih **Show more options**
+   jika tersedia dan **Send to → Desktop (create shortcut)**.
+2. Klik dua kali shortcut tersebut untuk menjalankan aplikasi.
+3. Biarkan kedua jendela terminal tetap terbuka selama aplikasi digunakan.
+   Setelah selesai, hentikan masing-masing dengan `Ctrl+C` dan tutup jendelanya.
+   Menutup browser saja tidak menghentikan server.
+
+Launcher ini menggunakan port 3000 dan 8000 dan hanya dapat diakses dari
+komputer sendiri. Jika port sudah digunakan, hentikan server lama terlebih
+dahulu. Jika startup gagal atau terlalu lama, periksa pesan di kedua jendela
+terminal, tutup keduanya, lalu coba lagi.
+
 ---
 
 ## Struktur Folder
