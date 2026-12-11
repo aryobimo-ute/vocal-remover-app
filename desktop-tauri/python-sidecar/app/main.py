@@ -67,9 +67,12 @@ def _sse_format(event: str, payload: dict) -> str:
 
 @app.get("/health")
 def health():
+    with jobs_lock:
+        active_jobs = sum(1 for j in jobs.values() if j.get("status") == "processing")
     return {
         "status": "ok",
         "work_dir": str(BASE_DIR),
+        "active_jobs": active_jobs,
         "hardware": detect_hardware(),
     }
 

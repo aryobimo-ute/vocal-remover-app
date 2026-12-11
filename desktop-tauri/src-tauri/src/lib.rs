@@ -1,7 +1,7 @@
 mod sidecar;
 
 use serde::Serialize;
-use sidecar::SidecarManager;
+use sidecar::{detect_local_ips, SidecarManager, CREATE_NO_WINDOW};
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::{Manager, RunEvent, State};
@@ -16,12 +16,86 @@ struct BackendConfigPayload {
     work_dir: String,
 }
 
+#[derive(Serialize)]
+struct LanInfoPayload {
+    lan_enabled: bool,
+    port: u16,
+    local_ips: Vec<String>,
+    primary_url: String,
+    prevent_sleep: bool,
+}
+
 #[tauri::command]
 fn get_backend_config(sidecar: State<'_, SidecarManager>) -> BackendConfigPayload {
     BackendConfigPayload {
         url: sidecar.backend_url(),
         token: sidecar.token.clone(),
         work_dir: sidecar.work_dir.to_string_lossy().into_owned(),
+    }
+}
+
+#[tauri::command]
+fn get_lan_info(sidecar: State<'_, SidecarManager>) -> LanInfoPayload {
+    let ips = detect_local_ips();
+    let primary_ip = ips.first().cloned().unwrap_or_else(|| "127.0.0.1".to_string());
+    LanInfoPayload {
+        lan_enabled: sidecar.is_lan_enabled(),
+        port: sidecar.port,
+        local_ips: ips,
+        primary_url: format!("http://{}:{}", primary_ip, sidecar.port),
+        prevent_sleep: sidecar.is_prevent_sleep(),
+    }
+}
+
+#[tauri::command]
+fn set_lan_mode(
+    sidecar: State<'_, SidecarManager>,
+    enabled: bool,
+) -> Result<LanInfoPayload, String> {
+    sidecar.set_lan_mode(enabled)?;
+    Ok(get_lan_info(sidecar))
+}
+
+#[tauri::command]
+fn set_prevent_sleep(sidecar: State<'_, SidecarManager>, active: bool) -> bool {
+    sidecar.set_prevent_sleep(active)
+}
+
+#[tauri::command]
+fn allow_firewall_port(sidecar: State<'_, SidecarManager>) -> Result<String, String> {
+    let port = sidecar.port;
+    #[cfg(windows)]
+    {
+        let ps_cmd = format!(
+            "Start-Process -FilePath 'netsh' -ArgumentList 'advfirewall firewall delete rule name=\"Vocal Remover Desktop LAN\"; advfirewall firewall add rule name=\"Vocal Remover Desktop LAN\" dir=in action=allow protocol=TCP localport={}' -Verb RunAs",
+            port
+        );
+        // Jalankan netsh langsung lewat cmd elevated agar 1x UAC prompt cukup
+        let arg_list = format!(
+            "/c netsh advfirewall firewall delete rule name=\"Vocal Remover Desktop LAN\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"Vocal Remover Desktop LAN\" dir=in action=allow protocol=TCP localport={}",
+            port
+        );
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Start-Process -FilePath 'cmd.exe' -ArgumentList '{}' -Verb RunAs -Wait",
+                    arg_list.replace('\'', "''")
+                ),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("Gagal meminta izin Firewall: {e}"))?;
+        let _ = ps_cmd;
+        if status.success() {
+            return Ok(format!("Port TCP {} diizinkan di Windows Firewall.", port));
+        }
+        return Err("Izin Firewall dibatalkan atau gagal.".to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(format!("Pastikan port {} terbuka di firewall OS.", port))
     }
 }
 
@@ -52,7 +126,7 @@ fn open_output_folder(
     {
         Command::new("explorer.exe")
             .arg(&target)
-            .creation_flags(0x08000000)
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Gagal membuka Windows Explorer: {e}"))?;
     }
@@ -91,6 +165,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_backend_config,
+            get_lan_info,
+            set_lan_mode,
+            set_prevent_sleep,
+            allow_firewall_port,
             open_output_folder
         ])
         .build(tauri::generate_context!())

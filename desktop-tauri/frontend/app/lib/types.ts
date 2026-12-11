@@ -111,6 +111,14 @@ export type BackendConfig = {
   isTauri: boolean;
 };
 
+export type LanInfo = {
+  lan_enabled: boolean;
+  port: number;
+  local_ips: string[];
+  primary_url: string;
+  prevent_sleep: boolean;
+};
+
 export const ALL_STEMS: StemName[] = [
   "drums",
   "bass",

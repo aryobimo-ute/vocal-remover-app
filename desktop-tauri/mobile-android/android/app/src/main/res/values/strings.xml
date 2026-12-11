@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Vocal Remover Client</string>
+    <string name="title_activity_main">Vocal Remover Client</string>
+    <string name="package_name">com.vocalremover.mobile</string>
+    <string name="custom_url_scheme">com.vocalremover.mobile</string>
+</resources>

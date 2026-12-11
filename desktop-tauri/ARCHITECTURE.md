@@ -101,3 +101,22 @@ Di `desktop-tauri/frontend/`:
 - **State frekuensi tinggi (`currentTime`)** diisolasi pada level yang dibutuhkan (`TimelineBar` & `KaraokeLyricsPanel`), sementara panel kontrol statis/jarang berubah (`ChannelStripGrid`, `PresetPanel`, `LoopPanel`, `PitchKeyPanel`, `MetronomeSyncPanel`, `MixerTransport`) dibungkus `React.memo` dengan callback stabil (`useCallback`).
 - **Audio Engine** tetap menggunakan Web Audio API + `AudioWorklet` (`PITCH_WORKLET_SRC`) dengan `DelayNode` kompensasi latensi agar sinkronisasi ketukan metronome tetap presisi.
 - **Drag-and-Drop Native:** Mendukung event drop WebView Tauri (`onDragDropEvent` yang memberi path lokal disk sehingga backend dapat menyalin langsung tanpa beban memori browser) maupun HTML5 Drag-and-Drop fallback.
+
+---
+
+## 7. Arsitektur Mobile Client (Android LAN Mode)
+
+```text
++-----------------------------------+        Wi-Fi / LAN (HTTP + SSE)        +-----------------------------------+
+|  HP Android (Capacitor APK)       | -------------------------------------> |  Laptop / PC (Tauri .exe)         |
+|  - Next.js Static UI (out/)       |   POST /process, /separate-stems       |  - Sidecar bound 0.0.0.0:<port>   |
+|  - QR Scanner (jsQR) + Manual IP  |   GET  /events/{job_id} (SSE)          |  - QR Code IP Discovery           |
+|  - Web Audio API Stem Mixer       | <------------------------------------- |  - Prevent Sleep (Win32 API)      |
+|  - localStorage server URL        |   GET  /stem/{job_id}/{stem}.wav       |  - Windows Firewall Helper        |
++-----------------------------------+                                        +-----------------------------------+
+```
+
+- **Isolasi Client Android (`mobile-android/`):** Menggunakan Capacitor (`@capacitor/android`) yang membungkus hasil *static export* `desktop-tauri/frontend/out/` tanpa membawa Python, Demucs, Whisper, atau FFmpeg ke HP.
+- **Cleartext LAN HTTP:** `capacitor.config.json` (`androidScheme: "http"`, `cleartext: true`) dan `AndroidManifest.xml` (`android:usesCleartextTraffic="true"`) mengizinkan WebView Android berkomunikasi langsung dengan server laptop di jaringan Wi-Fi lokal.
+- **Prevent Sleep & LAN Toggle:** Saat "Enable Mobile LAN Access" diaktifkan di UI desktop, `src-tauri/src/sidecar.rs` me-restart Python Sidecar ke `0.0.0.0:<port>` dan memanggil `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` agar laptop tidak tertidur selama sesi streaming/pemrosesan berlangsung.
+

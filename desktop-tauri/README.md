@@ -17,6 +17,9 @@ Versi aplikasi desktop native (`.exe`) yang terisolasi di dalam folder `desktop-
   - Tombol **Buka Folder Output** langsung ke Windows Explorer.
   - *Keyboard shortcut* (`Space` untuk Play/Pause pada Mixer & Metronome).
   - Arsitektur UI modular untuk mencegah *re-render* berlebih saat playhead 60fps berjalan.
+- **Mode Server LAN & Client Android (`.apk`):**
+  - Toggle **Enable Mobile LAN Access** (`0.0.0.0`) + **QR Code IP Discovery** + **Prevent Sleep** + **Windows Firewall Helper** di aplikasi desktop.
+  - Proyek client Android terisolasi di `desktop-tauri/mobile-android/` (Capacitor) — lihat panduan lengkap di [MOBILE_LAN_SETUP.md](./MOBILE_LAN_SETUP.md).
 
 ---
 

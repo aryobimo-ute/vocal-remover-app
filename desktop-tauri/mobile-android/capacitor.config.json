@@ -1,0 +1,12 @@
+{
+  "appId": "com.vocalremover.mobile",
+  "appName": "Vocal Remover Client",
+  "webDir": "../frontend/out",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

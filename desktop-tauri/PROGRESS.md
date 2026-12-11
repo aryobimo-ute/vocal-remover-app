@@ -37,6 +37,13 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] Uji `npm run lint` & `npm run build` Next.js static export (`out/`)
 - [x] Uji `cargo check` & `npm run tauri:build` menghasilkan `.exe`, `.msi`, dan NSIS setup `.exe`
 
+### Fase 6 — Mode Server LAN & Client Android (`mobile-android/`)
+- [x] `sidecar.rs` & `lib.rs`: Toggle LAN binding (`0.0.0.0` vs `127.0.0.1`), deteksi IP lokal (`detect_local_ips`), `SetThreadExecutionState` Prevent Sleep, dan `allow_firewall_port` Windows Firewall helper
+- [x] `DesktopLanModal.tsx`: Toggle LAN Mode, QR Code IP discovery (`qrcode`), dan tombol/perintah Firewall
+- [x] `MobileConnectModal.tsx`: Scanner QR kamera (`jsqr`) + input URL manual + deteksi `Disconnected / Server Sleeping`
+- [x] `mobile-android/`: Proyek Capacitor Android (`npx cap add android` + `npx cap sync android` + `AndroidManifest.xml` cleartext & `CAMERA` permission)
+- [x] `MOBILE_LAN_SETUP.md` & pembaruan `ARCHITECTURE.md` / `README.md`
+
 ---
 
 ## Keputusan Teknis Penting

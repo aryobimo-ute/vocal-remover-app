@@ -4,17 +4,28 @@ import type {
   LyricsResponse,
 } from "./types";
 
-export async function fetchHealth(apiUrl: string): Promise<{
+export async function fetchHealth(
+  apiUrl: string,
+  timeoutMs = 3500,
+): Promise<{
   status: string;
   work_dir: string;
+  active_jobs?: number;
   hardware: HardwareInfo;
 } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${apiUrl}/health`, { cache: "no-store" });
+    const res = await fetch(`${apiUrl}/health`, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
