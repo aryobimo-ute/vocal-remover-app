@@ -1,0 +1,14 @@
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+python-sidecar/.venv/
+python-sidecar/work/
+python-sidecar/__pycache__/
+python-sidecar/app/__pycache__/
+python-sidecar/build/
+python-sidecar/dist/
+*.spec

@@ -1,0 +1,27 @@
+[package]
+name = "vocal-remover-desktop"
+version = "1.0.0"
+description = "Vocal Remover, Subtitle & Stem Mixer Desktop App"
+authors = ["Vocal Remover Studio"]
+edition = "2021"
+
+[lib]
+name = "vocal_remover_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }

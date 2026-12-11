@@ -1,0 +1,64 @@
+# Progress & Changelog Migrasi (`desktop-tauri/`)
+
+Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, dan hal-hal yang perlu diperhatikan untuk pengembangan selanjutnya.
+
+---
+
+## Checklist Status Pengerjaan
+
+### Fase 1 — Cetak Biru & Struktur Isolasi
+- [x] Membuat folder terisolasi `desktop-tauri/` tanpa menyentuh codebase lama di root
+- [x] Menyusun `README.md`, `ARCHITECTURE.md`, dan `PROGRESS.md`
+
+### Fase 2 — Modularisasi Python Sidecar (`desktop-tauri/python-sidecar/`)
+- [x] `app/config.py`: Konfigurasi path & lazy `detect_hardware()` (GPU CUDA / MPS / CPU fallback)
+- [x] `app/models.py`: Schema Pydantic & sanitasi `clean_mixer_settings`
+- [x] `app/library.py`: Manajemen thread-safe `stem_library.json`
+- [x] `app/audio_analysis.py`: BPM, beat-grid sync (`ANALYSIS_VERSION = 2`), dan deteksi key (`librosa` lazy import)
+- [x] `app/lyrics.py`: Faster-Whisper 2-pass transcription + dukungan pembatalan (`faster_whisper` lazy import)
+- [x] `app/jobs.py`: Job runner, SSE event broadcaster, subprocess tree cancellation (`taskkill /F /T`), dan cleanup temp
+- [x] `app/main.py` & `sidecar_entry.py`: Endpoint FastAPI + SSE (`/events/{job_id}`, `/stem-library/{job_id}/lyrics/events`) + Parent PID watchdog + `--run-module` dispatcher untuk mode frozen PyInstaller
+
+### Fase 3 — Refactoring Frontend Next.js & UX Desktop (`desktop-tauri/frontend/`)
+- [x] Konfigurasi `next.config.ts` dengan `output: "export"` dan `@tailwindcss/postcss` (`postcss.config.mjs`) untuk bundling Tauri
+- [x] Memisahkan `lib/types.ts`, `lib/api.ts` (SSE client + fallback), `lib/tauri.ts`, `lib/audio/*`
+- [x] Membuat `DropZoneInput.tsx` (Tauri OS Drag & Drop + HTML5 fallback) & `JobProgressPanel.tsx` (Multi-stage + Cancel)
+- [x] Memecah `StemMixer.tsx` ke 8 sub-komponen memoized di `components/mixer/` agar playhead 60fps tidak memicu re-render seluruh channel strip
+- [x] Menambahkan keyboard shortcut (`Space` Play/Pause), tombol buka folder Windows Explorer, pencarian library, dan badge status hardware di header
+
+### Fase 4 — Tauri Rust Shell (`desktop-tauri/src-tauri/`)
+- [x] Setup `Cargo.toml`, `tauri.conf.json`, `capabilities/default.json`, dan icon aplikasi (`src-tauri/icons/`)
+- [x] Implementasi `sidecar.rs` (Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `CREATE_NO_WINDOW`, port allocator, dan HTTP `/shutdown` + process-tree kill)
+- [x] Implementasi `lib.rs` (IPC `get_backend_config`, `open_output_folder`)
+
+### Fase 5 — Verifikasi & Build
+- [x] Uji `py_compile` & smoke test Python sidecar (`app.main`, `/health`, `cancel_job`)
+- [x] Uji live HTTP Python sidecar (`/health`, SSE `/stem-library/.../lyrics/events`, `/shutdown`, Parent PID watchdog)
+- [x] Uji `npm run lint` & `npm run build` Next.js static export (`out/`)
+- [x] Uji `cargo check` & `npm run tauri:build` menghasilkan `.exe`, `.msi`, dan NSIS setup `.exe`
+
+---
+
+## Keputusan Teknis Penting
+
+1. **Lazy Import pada Library Berat ML/DSP (`torch`, `librosa`, `faster_whisper`):**
+   - Mengimpor `librosa` + `faster_whisper` + `torch` di level top-module memperlambat startup HTTP server hingga ~29–30 detik di Windows. Dengan *lazy import* di fungsi terkait, server FastAPI/Uvicorn langsung membuka port dalam ~6 detik dan tetap ringan.
+2. **Webpack + `@tailwindcss/postcss` untuk `next build`:**
+   - Pada Next.js 16.4.6 di Windows, `@tailwindcss/turbopack` mengalami panic `evaluate_webpack_loader` saat `next build`. Mengganti script `"build"` menjadi `next build --webpack` dengan `@tailwindcss/postcss` membuat static export (`out/`) berjalan mulus dan stabil.
+3. **Menggunakan `_module_cmd("demucs" / "yt_dlp")` di `app/jobs.py`:**
+   - Mendukung eksekusi via `sys.executable -m <mod>` pada mode `.venv` maupun `--run-module <mod>` pada mode frozen PyInstaller sehingga `taskkill /F /T` tetap bekerja bersih saat Cancel ditekan.
+4. **Dual-Mode Sidecar Resolution di `src-tauri/src/sidecar.rs`:**
+   - Mendukung binary PyInstaller ter-bundle di sebelah `.exe` maupun fallback otomatis ke `.venv` Python lokal (`desktop-tauri/python-sidecar/.venv` atau `../backend/.venv`).
+
+---
+
+## Hasil Build Release Terverifikasi
+- **Binary Utama:** `desktop-tauri/src-tauri/target/release/vocal-remover-desktop.exe`
+- **Installer NSIS:** `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
+- **Installer MSI:** `desktop-tauri/src-tauri/target/release/bundle/msi/Vocal Remover Studio_1.0.0_x64_en-US.msi`
+
+---
+
+## Known Issues / Catatan Lanjutan
+- Untuk distribusi `.exe` standalone ke PC lain yang **tidak** memiliki Python `.venv`, jalankan `python build_sidecar.py` terlebih dahulu dan daftarkan folder hasil PyInstaller ke `bundle.resources` di `tauri.conf.json`. Saat dijalankan langsung di mesin lokal dari `target/release/vocal-remover-desktop.exe`, Tauri otomatis mendeteksi `../backend/.venv` yang sudah ada.
+- Pada mesin uji saat ini, PyTorch terpasang versi CPU (`2.14.1+cpu`), sehingga status hardware di header tampil sebagai `CPU Mode (int8)` sampai pengguna memasang PyTorch CUDA wheel.
