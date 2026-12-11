@@ -53,6 +53,7 @@ export default function StemMixer({
   initialSettings = null,
   onSyncChange,
   onSettingsChange,
+  onLoadingStemsChange,
 }: {
   apiUrl: string;
   jobId: string;
@@ -62,6 +63,7 @@ export default function StemMixer({
   initialSettings?: MixerSettings | null;
   onSyncChange?: (jobId: string, bpm: number, beatOffsetSec: number) => void;
   onSettingsChange?: (jobId: string, settings: MixerSettings) => void;
+  onLoadingStemsChange?: (loading: boolean) => void;
 }) {
   const [seed] = useState(() => readSettings(initialSettings));
 
@@ -704,6 +706,7 @@ export default function StemMixer({
     let cancelled = false;
     async function loadAll() {
       setLoadingStems(true);
+      onLoadingStemsChange?.(true);
       setLoadError(null);
       let tempCtx: AudioContext | null = null;
 
@@ -712,23 +715,28 @@ export default function StemMixer({
         const loaded: Partial<Record<StemName, AudioBuffer>> = {};
         let maxDur = 0;
 
-        // Fetch paralel untuk loading stem jauh lebih cepat
-        const results = await Promise.all(
-          stems.map(async (s) => {
-            const res = await fetch(`${apiUrl}/stem/${jobId}/${s}`);
-            if (!res.ok) {
-              throw new Error(`Gagal memuat stem '${s}' (status ${res.status})`);
+        // Batasi konkurensi ke 4 agar pool koneksi HTTP/1.1 browser (maks 6/origin)
+        // tetap menyisakan slot untuk health check, key, dan lirik SSE.
+        const queue = [...stems];
+        const workerCount = Math.min(4, queue.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (queue.length > 0 && !cancelled) {
+              const s = queue.shift();
+              if (!s) break;
+              const res = await fetch(`${apiUrl}/stem/${jobId}/${s}`);
+              if (!res.ok) {
+                throw new Error(
+                  `Gagal memuat stem '${s}' (status ${res.status})`,
+                );
+              }
+              const arr = await res.arrayBuffer();
+              const decoded = await tempCtx!.decodeAudioData(arr);
+              loaded[s] = decoded;
+              if (decoded.duration > maxDur) maxDur = decoded.duration;
             }
-            const arr = await res.arrayBuffer();
-            const decoded = await tempCtx!.decodeAudioData(arr);
-            return [s, decoded] as const;
           }),
         );
-
-        for (const [s, decoded] of results) {
-          loaded[s] = decoded;
-          if (decoded.duration > maxDur) maxDur = decoded.duration;
-        }
 
         if (!cancelled) {
           const loadedList = Object.values(loaded).filter(
@@ -758,6 +766,7 @@ export default function StemMixer({
         }
         if (!cancelled) {
           setLoadingStems(false);
+          onLoadingStemsChange?.(false);
         }
       }
     }
@@ -765,8 +774,9 @@ export default function StemMixer({
     loadAll();
     return () => {
       cancelled = true;
+      onLoadingStemsChange?.(false);
     };
-  }, [apiUrl, jobId, stems]);
+  }, [apiUrl, jobId, stems, onLoadingStemsChange]);
 
   useEffect(() => {
     const hasSolo = stems.some((s) => tracks[s]?.solo);

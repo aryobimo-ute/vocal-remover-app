@@ -44,6 +44,12 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] `mobile-android/`: Proyek Capacitor Android (`npx cap add android` + `npx cap sync android` + `AndroidManifest.xml` cleartext & `CAMERA` permission)
 - [x] `MOBILE_LAN_SETUP.md` & pembaruan `ARCHITECTURE.md` / `README.md`
 
+### Fase 7 — Perbaikan Bug Status Koneksi Saat Memuat 6 Stem
+- [x] **Akar Masalah:** Saat membuka mixer di client mobile/desktop, `StemMixer.tsx` mengunduh 6 file `.wav` sekaligus (`Promise.all`), memenuhi batas pool 6 koneksi HTTP/1.1 browser ke origin server sehingga *heartbeat* `/health` (timeout 3.5 detik di `page.tsx`) mengantre, terkena abort, dan langsung memicu status `Server Sleeping / Terputus` dari 1x kegagalan tunggal.
+- [x] **Perbaikan:**
+  - `StemMixer.tsx`: Membatasi konkurensi unduh stem ke maksimal 4 worker agar 2 slot koneksi HTTP tetap tersedia untuk `/health`, `/key`, dan SSE lirik; menambahkan callback `onLoadingStemsChange`.
+  - `StemMixerTab.tsx` & `page.tsx`: Menambahkan indikator `Memuat Stem Audio...` selama transfer stem berlangsung, menaikkan timeout *heartbeat* menjadi 8 detik, mengabaikan timeout sementara saat `isTransferringStems` aktif, serta mewajibkan 3x kegagalan berturut-turut (`consecutiveFailuresRef >= 3`) sebelum mengubah status ke `Server Sleeping / Terputus`.
+
 ---
 
 ## Keputusan Teknis Penting

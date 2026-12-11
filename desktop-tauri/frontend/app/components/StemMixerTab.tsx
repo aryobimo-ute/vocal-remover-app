@@ -49,9 +49,11 @@ function readInitialActiveTrack(): ActiveMixerTrack | null {
 export default function StemMixerTab({
   backend,
   isActive,
+  onBusyTransferChange,
 }: {
   backend: BackendConfig;
   isActive: boolean;
+  onBusyTransferChange?: (busy: boolean) => void;
 }) {
   const [sourceType, setSourceType] = useState<"file" | "youtube">("file");
   const [media, setMedia] = useState<SelectedLocalMedia>({
@@ -750,6 +752,7 @@ export default function StemMixerTab({
             initialSettings={activeTrack.settings ?? null}
             onSyncChange={handlePersistSyncToLibrary}
             onSettingsChange={handlePersistSettingsToLibrary}
+            onLoadingStemsChange={onBusyTransferChange}
           />
         </div>
       )}

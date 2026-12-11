@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import DesktopLanModal from "./components/DesktopLanModal";
 import MetronomeTab from "./components/MetronomeTab";
 import MobileConnectModal from "./components/MobileConnectModal";
@@ -29,17 +29,41 @@ export default function HomePage() {
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [mobileConnectOpen, setMobileConnectOpen] = useState(false);
   const [hadConnectedOnce, setHadConnectedOnce] = useState(false);
+  const [isTransferringStems, setIsTransferringStems] = useState(false);
 
-  const probeServer = useCallback(async (url: string) => {
-    const health = await fetchHealth(url, 3500);
+  const consecutiveFailuresRef = useRef(0);
+  const hadConnectedOnceRef = useRef(false);
+  const isTransferringRef = useRef(false);
+
+  useEffect(() => {
+    isTransferringRef.current = isTransferringStems;
+    if (!isTransferringStems) {
+      consecutiveFailuresRef.current = 0;
+    }
+  }, [isTransferringStems]);
+
+  const probeServer = useCallback(async (url: string, isInitial = false) => {
+    const health = await fetchHealth(url, 8000);
     if (health && health.status === "ok") {
+      consecutiveFailuresRef.current = 0;
+      hadConnectedOnceRef.current = true;
       setHardware(health.hardware);
       setActiveJobs(health.active_jobs ?? 0);
       setSidecarReady(true);
       setHadConnectedOnce(true);
       return true;
     }
-    setSidecarReady(false);
+
+    // Jangan tampilkan false-disconnect saat client sedang mengunduh/dekode 6 stem paralel
+    if (isTransferringRef.current) {
+      return false;
+    }
+
+    consecutiveFailuresRef.current += 1;
+    // Butuh 3x gagal berturut-turut (~15 detik) sebelum menandai server terputus/sleep
+    if (isInitial || !hadConnectedOnceRef.current || consecutiveFailuresRef.current >= 3) {
+      setSidecarReady(false);
+    }
     return false;
   }, []);
 
@@ -59,9 +83,9 @@ export default function HomePage() {
         setMobileConnectOpen(true);
       }
 
-      await probeServer(cfg.url);
+      await probeServer(cfg.url, true);
       timer = setInterval(() => {
-        if (active) void probeServer(cfg.url);
+        if (active) void probeServer(cfg.url, false);
       }, 5000);
     }
 
@@ -128,6 +152,12 @@ export default function HomePage() {
                 {hardware.cuda_available
                   ? `GPU CUDA: ${hardware.gpu_name || "NVIDIA"}`
                   : `CPU Mode (${hardware.whisper_compute_type})`}
+              </span>
+            )}
+
+            {isTransferringStems && (
+              <span className="rounded-full border border-sky-700/70 bg-sky-950/40 px-2.5 py-0.5 font-mono text-sky-300">
+                Memuat Stem Audio...
               </span>
             )}
 
@@ -225,6 +255,7 @@ export default function HomePage() {
           <StemMixerTab
             backend={backend}
             isActive={activeTab === "stem-mixer"}
+            onBusyTransferChange={setIsTransferringStems}
           />
         ) : (
           <MetronomeTab />
