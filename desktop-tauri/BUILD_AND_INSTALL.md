@@ -1,0 +1,54 @@
+# Panduan Build Installer Standalone & Instalasi di PC Lain
+
+Dokumen ini menjelaskan cara membuat installer Windows (`.exe`) yang **siap dibagikan ke PC/laptop lain** tanpa perlu menginstal Python, Node.js, atau Rust di PC tujuan, serta panduan instalasi untuk pengguna akhir.
+
+---
+
+## 1. Cara Build Installer di Laptop Developer
+
+### Prasyarat di Laptop Developer
+1. **Rust Toolchain** (`rustc` & `cargo` + Visual Studio Build Tools C++).
+2. **Node.js (LTS v20/v22+)** & **npm** (`npm install` sudah dijalankan di `desktop-tauri/` dan `desktop-tauri/frontend/`).
+3. **Python `.venv`** (di `desktop-tauri/python-sidecar/.venv` atau `../backend/.venv`) yang sudah terpasang dependencies (`fastapi`, `uvicorn`, `demucs`, `faster-whisper`, `librosa`, `yt-dlp`, `torch`).
+4. **FFmpeg & FFprobe** tersedia di `PATH` sistem (agar ikut disalin ke bundle installer).
+
+### Langkah Build (1 Klik / 1 Perintah)
+Jalankan file **`build-installer.bat`** di folder `desktop-tauri/` (klik dua kali di Explorer atau jalankan dari terminal):
+
+```powershell
+cd desktop-tauri
+.\build-installer.bat
+```
+
+Script ini otomatis melakukan:
+1. Mendeteksi `.venv` Python lokal dan menginstal `pyinstaller` jika belum ada.
+2. Mem-bundle `python-sidecar/sidecar_entry.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
+3. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
+4. Menjalankan `npm run tauri:build` untuk menghasilkan installer final:
+   - `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
+
+---
+
+## 2. Cara Install & Pakai di PC/Laptop Lain (End-User Guide)
+
+Pengguna di PC tujuan **tidak perlu** menginstal Python, Node.js, Git, atau FFmpeg secara manual:
+
+1. **Salin & Jalankan Installer:**
+   - Kirimkan file `Vocal Remover Studio_1.0.0_x64-setup.exe` ke PC tujuan, lalu klik dua kali untuk menginstal seperti aplikasi Windows biasa.
+   - *(WebView2 Runtime sudah tersedia secara bawaan di Windows 10/11).*
+2. **Buka Aplikasi:**
+   - Jalankan **Vocal Remover Studio** dari Start Menu atau shortcut Desktop.
+3. **Pemakaian Pertama Kali (Unduh Model AI):**
+   - Pastikan PC terhubung ke internet **saat pertama kali** memproses lagu (Demucs `htdemucs` / `htdemucs_6s`) atau membuat lirik (Faster-Whisper), karena bobot model AI akan diunduh otomatis ke cache lokal pengguna.
+   - Setelah model terunduh, pemrosesan file lokal dapat berjalan sepenuhnya **offline**.
+
+---
+
+## 3. Troubleshooting Singkat
+
+- **Muncul Peringatan "Windows protected your PC" (SmartScreen):**
+  Karena installer belum ditandatangani dengan sertifikat komersial (*code signing*), klik **More info** → **Run anyway**.
+- **Antivirus Menahan `vocal-remover-sidecar-*.exe`:**
+  Binary PyInstaller terkadang memicu *false positive* pada Windows Defender / antivirus pihak ketiga. Jika sidecar gagal terhubung, tambahkan folder instalasi `Vocal Remover Studio` ke daftar pengecualian (*Exclusion*) antivirus.
+- **Mode `tauri:dev` Tetap Aman:**
+  Konfigurasi `resources: ["binaries/**/*"]` di `tauri.conf.json` hanya dijalankan saat `tauri build`, sehingga `npm run tauri:dev` tetap berjalan cepat menggunakan `.venv` lokal.

@@ -20,6 +20,7 @@ Versi aplikasi desktop native (`.exe`) yang terisolasi di dalam folder `desktop-
 - **Mode Server LAN & Client Android (`.apk`):**
   - Toggle **Enable Mobile LAN Access** (`0.0.0.0`) + **QR Code IP Discovery** + **Prevent Sleep** + **Windows Firewall Helper** di aplikasi desktop.
   - Proyek client Android terisolasi di `desktop-tauri/mobile-android/` (Capacitor) — lihat panduan lengkap di [MOBILE_LAN_SETUP.md](./MOBILE_LAN_SETUP.md).
+- **Installer Standalone 1-Klik:** Jalankan `build-installer.bat` untuk mem-bundle Python Sidecar + FFmpeg ke dalam `.exe` siap distribusi — lihat [BUILD_AND_INSTALL.md](./BUILD_AND_INSTALL.md).
 
 ---
 

@@ -250,6 +250,12 @@ fn spawn_sidecar_process(
 
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
+        #[cfg(windows)]
+        {
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            let combined_path = format!("{};{}", dir.display(), current_path);
+            cmd.env("PATH", combined_path);
+        }
     }
 
     #[cfg(windows)]
@@ -370,7 +376,8 @@ fn resolve_sidecar_command(
             for bin in bundled_candidates {
                 if bin.exists() {
                     let work_dir = default_app_data_dir.join("work");
-                    return Ok((bin, vec![], work_dir, Some(exe_dir.to_path_buf())));
+                    let bin_dir = bin.parent().map(|p| p.to_path_buf());
+                    return Ok((bin, vec![], work_dir, bin_dir));
                 }
             }
         }
