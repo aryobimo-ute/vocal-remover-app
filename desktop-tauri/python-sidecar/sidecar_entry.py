@@ -51,7 +51,17 @@ def _start_parent_watchdog(parent_pid: int):
     t.start()
 
 
+def _ensure_std_streams():
+    """Pastikan sys.stdout/sys.stderr tidak None pada mode PyInstaller --noconsole."""
+    if sys.stdout is None or not hasattr(sys.stdout, "isatty"):
+        sys.stdout = open(os.devnull, "w", encoding="utf-8", buffering=1)
+    if sys.stderr is None or not hasattr(sys.stderr, "isatty"):
+        sys.stderr = open(os.devnull, "w", encoding="utf-8", buffering=1)
+
+
 def main():
+    _ensure_std_streams()
+
     if len(sys.argv) >= 3 and sys.argv[1] == "--run-module":
         mod = sys.argv[2]
         mod_args = sys.argv[3:]
@@ -103,6 +113,7 @@ def main():
         port=args.port,
         log_level="info",
         access_log=False,
+        use_colors=False,
     )
 
 

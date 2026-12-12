@@ -56,6 +56,12 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] **Perbaikan `build-installer.bat`:** Menambahkan fallback deteksi `npm.cmd` dan `cargo.exe` (`%CARGO_HOME%\bin`, `%USERPROFILE%\.cargo\bin`), verifikasi file `.exe` sidecar hasil build, penyalinan spesifik `ffmpeg.exe` & `ffprobe.exe`, pengecekan `node_modules` untuk `desktop-tauri/` maupun `desktop-tauri/frontend/`, pengecekan `errorlevel` di setiap tahap, serta opsi `--no-pause` sambil mempertahankan `pause` default saat selesai atau error.
 - [x] **Verifikasi:** `build_sidecar.py` berhasil mem-build `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/vocal-remover-sidecar-x86_64-pc-windows-msvc.exe` (exit code `0`). `build-installer.bat --no-pause` terverifikasi mendeteksi prasyarat dengan benar (berhenti rapi dengan kode `1` di PC ini karena `cargo.exe` / Rust Toolchain belum terpasang).
 
+### Fase 9 — Bug Fix Sidecar Uvicorn (`isatty`), Menu Target Hardware (`.bat`), & Panduan Dev CPU/GPU
+- [x] **Bug Fix `sidecar_entry.py`:** Menambahkan `_ensure_std_streams()` untuk mengalihkan `sys.stdout`/`sys.stderr` yang `None` (mode PyInstaller `--noconsole`) ke `os.devnull`, serta menambahkan `use_colors=False` pada `uvicorn.run(...)` agar tidak terjadi `AttributeError: 'NoneType' object has no attribute 'isatty'`.
+- [x] **Override Device Dev Mode (`app/config.py`):** Menambahkan dukungan `VOCAL_REMOVER_DEVICE=cpu` pada `detect_hardware()` untuk mempermudah pengujian mode CPU di PC yang memiliki GPU NVIDIA.
+- [x] **Menu Target Hardware (`build-installer.bat`):** Menambahkan menu pilihan `[1] CPU` dan `[2] GPU NVIDIA CUDA (cu124)` (serta argumen CLI `cpu`/`cuda`/`--no-pause`), verifikasi `torch.__version__` agar tidak salah membungkus `+cpu` pada mode CUDA, serta penjelasan jujur bahwa GPU AMD/Intel Arc belum didukung di Windows oleh stack Demucs + Faster-Whisper/CTranslate2.
+- [x] **Dokumentasi `.md`:** Memperbarui `README.md` (panduan Dev Mode CPU vs GPU) dan `BUILD_AND_INSTALL.md`.
+
 ---
 
 ## Keputusan Teknis Penting

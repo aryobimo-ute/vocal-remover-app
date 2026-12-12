@@ -6,8 +6,23 @@ set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 
 set "NO_PAUSE=0"
-if /i "%~1"=="--no-pause" set "NO_PAUSE=1"
+set "TARGET_HW="
 
+:parse_args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--no-pause" set "NO_PAUSE=1"
+if /i "%~1"=="cpu" set "TARGET_HW=cpu"
+if /i "%~1"=="--cpu" set "TARGET_HW=cpu"
+if /i "%~1"=="1" set "TARGET_HW=cpu"
+if /i "%~1"=="cuda" set "TARGET_HW=cuda"
+if /i "%~1"=="nvidia" set "TARGET_HW=cuda"
+if /i "%~1"=="--cuda" set "TARGET_HW=cuda"
+if /i "%~1"=="--nvidia" set "TARGET_HW=cuda"
+if /i "%~1"=="2" set "TARGET_HW=cuda"
+shift
+goto :parse_args
+
+:args_done
 title Vocal Remover Studio - Build Standalone Installer
 
 echo ============================================================================
@@ -16,15 +31,46 @@ echo ===========================================================================
 echo Folder Proyek: "%ROOT_DIR%"
 echo.
 
-REM [0/4] Cek Prasyarat Environment (Node.js & Rust Cargo)
-echo [0/4] Memeriksa Node.js dan Rust Cargo...
+if defined TARGET_HW goto :hw_selected
+
+echo ============================================================================
+echo   Pilih Target Hardware untuk Build Installer:
+echo ============================================================================
+echo   [1] CPU              - Universal untuk semua PC Windows, ukuran ringkas
+echo   [2] GPU NVIDIA CUDA  - Akselerasi GPU NVIDIA ^(PyTorch CUDA cu124^)
+echo.
+echo   [Catatan] GPU AMD / Intel Arc ^(ROCm/DirectML^) belum didukung di Windows
+echo             oleh stack Demucs + Faster-Whisper/CTranslate2 proyek ini.
+echo ============================================================================
+set "HW_CHOICE="
+set /p "HW_CHOICE=Masukkan pilihan [1/2] (default 1): "
+if defined HW_CHOICE set "HW_CHOICE=%HW_CHOICE: =%"
+
+if "%HW_CHOICE%"=="" set "TARGET_HW=cpu"
+if "%HW_CHOICE%"=="1" set "TARGET_HW=cpu"
+if "%HW_CHOICE%"=="2" set "TARGET_HW=cuda"
+
+if not defined TARGET_HW (
+    echo [ERROR] Pilihan "%HW_CHOICE%" tidak valid. Gunakan 1 ^(CPU^) atau 2 ^(NVIDIA CUDA^).
+    goto :error
+)
+
+:hw_selected
+
+echo Target Hardware Dipilih: %TARGET_HW%
+echo.
+
+REM [0/5] Cek Prasyarat Environment (Node.js & Rust Cargo)
+echo [0/5] Memeriksa Node.js dan Rust Cargo...
 
 where npm.cmd >nul 2>&1
 if errorlevel 1 (
     if exist "%ProgramFiles%\nodejs\npm.cmd" (
         set "PATH=%ProgramFiles%\nodejs;%PATH%"
-    ) else if exist "%LocalAppData%\Programs\nodejs\npm.cmd" (
-        set "PATH=%LocalAppData%\Programs\nodejs;%PATH%"
+    ) else (
+        if exist "%LocalAppData%\Programs\nodejs\npm.cmd" (
+            set "PATH=%LocalAppData%\Programs\nodejs;%PATH%"
+        )
     )
 )
 where npm.cmd >nul 2>&1
@@ -37,8 +83,10 @@ where cargo.exe >nul 2>&1
 if errorlevel 1 (
     if defined CARGO_HOME if exist "%CARGO_HOME%\bin\cargo.exe" (
         set "PATH=%CARGO_HOME%\bin;%PATH%"
-    ) else if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
-        set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+    ) else (
+        if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+            set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+        )
     )
 )
 where cargo.exe >nul 2>&1
@@ -49,9 +97,9 @@ if errorlevel 1 (
     goto :error
 )
 
-REM [1/4] Deteksi Python .venv
+REM [1/5] Deteksi Python .venv
 echo.
-echo [1/4] Mendeteksi virtual environment Python...
+echo [1/5] Mendeteksi virtual environment Python...
 set "PYTHON_EXE="
 
 if exist "%ROOT_DIR%\python-sidecar\.venv\Scripts\python.exe" (
@@ -86,9 +134,64 @@ if errorlevel 1 (
     )
 )
 
-REM [2/4] Build Python Sidecar
+REM [2/5] Verifikasi / Siapkan PyTorch Sesuai Target Hardware
 echo.
-echo [2/4] Mem-bundle Python Sidecar...
+echo [2/5] Memeriksa dan menyiapkan PyTorch untuk mode %TARGET_HW%...
+
+if /i "%TARGET_HW%"=="cpu" (
+    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(2 if '+cu' in v else 0)"
+    if errorlevel 2 (
+        echo       Mengganti PyTorch CUDA ke versi CPU ^(+cpu^)...
+        "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cpu
+        if errorlevel 1 (
+            echo [ERROR] Gagal menginstal PyTorch versi CPU.
+            goto :error
+        )
+    ) else (
+        if errorlevel 1 (
+            echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
+            goto :error
+        )
+    )
+    "%PYTHON_EXE%" -c "import torch; print('      Terverifikasi CPU build:', torch.__version__, '| cuda_available =', torch.cuda.is_available())"
+    if errorlevel 1 (
+        echo [ERROR] Verifikasi PyTorch CPU gagal.
+        goto :error
+    )
+) else (
+    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(0 if '+cu' in v else 2)"
+    if errorlevel 2 (
+        echo       Menginstal PyTorch CUDA ^(cu124^) ke .venv...
+        "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu124
+        if errorlevel 1 (
+            echo [ERROR] Gagal menginstal PyTorch CUDA ^(cu124^). Periksa koneksi internet atau kompatibilitas versi Python.
+            goto :error
+        )
+    ) else (
+        if errorlevel 1 (
+            echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
+            goto :error
+        )
+    )
+    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; avail = torch.cuda.is_available(); print('      Terverifikasi CUDA build:', v, '| cuda_available =', avail); sys.exit(2 if '+cpu' in v else 0)"
+    if errorlevel 2 (
+        echo [ERROR] PyTorch masih versi +cpu setelah instalasi CUDA. Build dibatalkan agar tidak salah membungkus CPU-only.
+        goto :error
+    )
+    if errorlevel 1 (
+        echo [ERROR] Verifikasi PyTorch CUDA gagal.
+        goto :error
+    )
+    "%PYTHON_EXE%" -c "import torch; exit(0 if torch.cuda.is_available() else 1)" >nul 2>&1
+    if errorlevel 1 (
+        echo       [INFO] torch.cuda.is_available()=False di PC build ini ^(kemungkinan tidak ada GPU/driver NVIDIA di PC build^).
+        echo              Wheel CUDA tetap dibundel dan akan aktif di PC tujuan yang memiliki GPU + Driver NVIDIA.
+    )
+)
+
+REM [3/5] Build Python Sidecar
+echo.
+echo [3/5] Mem-bundle Python Sidecar...
 if not exist "%ROOT_DIR%\python-sidecar\build_sidecar.py" (
     echo [ERROR] File build_sidecar.py tidak ditemukan.
     goto :error
@@ -110,9 +213,9 @@ if not exist "%SIDECAR_EXE%" (
     goto :error
 )
 
-REM [3/4] Salin ffmpeg.exe dan ffprobe.exe jika tersedia di PATH
+REM [4/5] Salin ffmpeg.exe dan ffprobe.exe jika tersedia di PATH
 echo.
-echo [3/4] Menyalin FFmpeg dan FFprobe ke bundle sidecar...
+echo [4/5] Menyalin FFmpeg dan FFprobe ke bundle sidecar...
 for /f "delims=" %%F in ('where ffmpeg.exe 2^>nul') do (
     if not exist "%SIDECAR_BIN_DIR%\ffmpeg.exe" (
         copy /y "%%F" "%SIDECAR_BIN_DIR%\ffmpeg.exe" >nul
@@ -133,9 +236,9 @@ if not exist "%SIDECAR_BIN_DIR%\ffprobe.exe" (
     echo       [INFO] ffprobe.exe tidak ditemukan di PATH.
 )
 
-REM [4/4] Install node_modules (root & frontend) jika belum ada dan Build Tauri Installer
+REM [5/5] Install node_modules (root & frontend) jika belum ada dan Build Tauri Installer
 echo.
-echo [4/4] Menjalankan build aplikasi desktop Tauri...
+echo [5/5] Menjalankan build aplikasi desktop Tauri...
 if not exist "%ROOT_DIR%\node_modules" (
     echo       Folder node_modules root belum ada, menjalankan npm install...
     call npm.cmd install
@@ -164,7 +267,7 @@ set "NSIS_DIR=%ROOT_DIR%\src-tauri\target\release\bundle\nsis"
 
 echo.
 echo ============================================================================
-echo   BUILD SELESAI!
+echo   BUILD SELESAI! ^(Mode: %TARGET_HW%^)
 echo ============================================================================
 if exist "%NSIS_DIR%" (
     echo File installer siap distribusi di:

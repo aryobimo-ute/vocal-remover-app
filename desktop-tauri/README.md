@@ -105,6 +105,36 @@ desktop-tauri/
    - Menyalakan `next dev` untuk frontend.
    - Membuka jendela desktop native aplikasi.
 
+### Menjalankan Mode Development: Mode CPU vs Mode GPU (NVIDIA CUDA)
+
+- **Mode CPU (Cocok untuk semua PC atau debugging CPU fallback):**
+  1. Jika `.venv` Anda memakai PyTorch CPU (`+cpu`), sidecar otomatis berjalan di CPU.
+  2. Jika `.venv` Anda memakai PyTorch CUDA tetapi ingin memaksa mode CPU saat *dev*, set `VOCAL_REMOVER_DEVICE=cpu` sebelum menjalankan Tauri:
+     ```powershell
+     cd desktop-tauri
+     $env:VOCAL_REMOVER_DEVICE="cpu"
+     npm run tauri:dev
+     ```
+  3. **Verifikasi:** Badge hardware di header UI menampilkan `CPU Mode (int8)`, dan log sidecar menampilkan `pemisahan vokal Demucs (CPU)`.
+
+- **Mode GPU NVIDIA CUDA:**
+  1. Pastikan Driver NVIDIA terpasang (`nvidia-smi` berjalan normal).
+  2. Pastikan `.venv` memakai **PyTorch CUDA wheel** (bukan `+cpu`):
+     ```powershell
+     cd desktop-tauri\python-sidecar
+     .\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu124
+     .\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+     ```
+     *(Pastikan output menampilkan `+cu124` dan `True`.)*
+  3. Pastikan `VOCAL_REMOVER_DEVICE` tidak diset ke `cpu` (hapus dengan `Remove-Item Env:VOCAL_REMOVER_DEVICE -ErrorAction SilentlyContinue`), lalu jalankan:
+     ```powershell
+     cd desktop-tauri
+     npm run tauri:dev
+     ```
+  4. **Verifikasi:** Header UI menampilkan nama GPU NVIDIA (`CUDA`), proses pemisahan stem menampilkan `pemisahan vokal Demucs (CUDA)`, dan Faster-Whisper menampilkan `Memuat Faster-Whisper (large-v3) di CUDA (float16)`.
+
+> **Catatan GPU AMD / Intel Arc:** Akselerasi GPU AMD (ROCm/DirectML) maupun Intel Arc **belum didukung** di Windows oleh kombinasi Demucs + Faster-Whisper/CTranslate2 pada proyek ini; PC dengan GPU non-NVIDIA akan otomatis berjalan pada **Mode CPU**.
+
 ---
 
 ## Cara Build Menjadi `.exe` (Production Installer)

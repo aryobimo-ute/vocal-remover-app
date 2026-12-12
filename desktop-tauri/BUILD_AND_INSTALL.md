@@ -20,15 +20,22 @@ cd desktop-tauri
 .\build-installer.bat
 ```
 
+Saat dijalankan, skrip akan menampilkan **menu pilihan target hardware**:
+- **`[1] CPU`**: Memastikan/menggunakan PyTorch versi CPU (`+cpu`), ukuran installer paling ringkas dan kompatibel di semua PC Windows.
+- **`[2] GPU NVIDIA CUDA`**: Memastikan/menginstal PyTorch CUDA (`cu124`) serta memverifikasi `torch.__version__` (menolak build jika masih `+cpu`) agar sidecar membawa akselerasi CUDA untuk PC dengan GPU + Driver NVIDIA.
+- *(Catatan: GPU AMD/Intel Arc (ROCm/DirectML) belum didukung di Windows oleh stack Demucs + Faster-Whisper/CTranslate2 pada proyek ini.)*
+
+Anda juga dapat melewati menu interaktif lewat argumen CLI:
+- `.\build-installer.bat cpu` (atau `.\build-installer.bat cuda --no-pause`)
+
 Script ini otomatis melakukan:
 1. Memeriksa ketersediaan `npm.cmd` (Node.js) dan `cargo.exe` (Rust, termasuk fallback ke `%CARGO_HOME%\bin` dan `%USERPROFILE%\.cargo\bin`).
 2. Mendeteksi `.venv` Python lokal (`python-sidecar\.venv`, `..\backend\.venv`, atau `..\.venv`) dan menginstal `pyinstaller` jika belum ada.
-3. Mem-bundle `python-sidecar/sidecar_entry.py` via `python-sidecar/build_sidecar.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
-4. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
-5. Memastikan `node_modules` tersedia di `desktop-tauri/` maupun `desktop-tauri/frontend/`, lalu menjalankan `npm run tauri:build` untuk menghasilkan installer final:
+3. Memverifikasi atau menyiapkan PyTorch (`+cpu` atau `cu124`) sesuai target hardware yang dipilih.
+4. Mem-bundle `python-sidecar/sidecar_entry.py` via `python-sidecar/build_sidecar.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
+5. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
+6. Memastikan `node_modules` tersedia di `desktop-tauri/` maupun `desktop-tauri/frontend/`, lalu menjalankan `npm run tauri:build` untuk menghasilkan installer final:
    - `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
-
-*(Untuk menjalankan skrip secara non-interaktif tanpa `pause`, gunakan `.\build-installer.bat --no-pause`.)*
 
 ---
 
@@ -60,3 +67,6 @@ Pengguna di PC tujuan **tidak perlu** menginstal Python, Node.js, Git, atau FFmp
   - **Perbaikan:** `python-sidecar/build_sidecar.py` kini memanggil `PyInstaller.__main__.run` secara in-process dengan patch `_patch_python310_dis_unpack()` (khusus Python `3.10.0`) serta menetapkan `--workpath` dan `--specpath` ke folder `python-sidecar/` agar tidak mengotori direktori kerja pemanggil.
 - **Error `cargo.exe tidak ditemukan` saat menjalankan `build-installer.bat`:**
   - Pastikan Rust Toolchain sudah terinstal dari `https://rustup.rs/` (beserta Visual Studio C++ Build Tools). `build-installer.bat` otomatis mencari `cargo.exe` di `PATH`, `%CARGO_HOME%\bin`, dan `%USERPROFILE%\.cargo\bin`, serta menahan jendela terminal (`pause`) saat gagal maupun selesai agar pesan error dapat dibaca.
+- **Error `AttributeError: 'NoneType' object has no attribute 'isatty'` saat menjalankan `.exe` sidecar:**
+  - **Penyebab:** Pada mode PyInstaller `--noconsole` (windowed) di Windows, `sys.stdout` / `sys.stderr` bernilai `None`, sehingga `uvicorn\logging.py` gagal memanggil `.isatty()` saat mengonfigurasi formatter `'default'`.
+  - **Perbaikan:** `python-sidecar/sidecar_entry.py` kini memanggil `_ensure_std_streams()` di awal `main()` untuk mengalihkan `sys.stdout`/`sys.stderr` yang `None` ke `os.devnull`, serta meneruskan `use_colors=False` ke `uvicorn.run(...)`.

@@ -36,10 +36,19 @@ def get_session_token() -> str:
 def detect_hardware() -> dict:
     import torch
 
-    cuda_available = bool(torch.cuda.is_available())
-    mps_available = bool(
+    forced_device = os.environ.get("VOCAL_REMOVER_DEVICE", "auto").strip().lower()
+    raw_cuda = bool(torch.cuda.is_available())
+    raw_mps = bool(
         getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
     )
+
+    if forced_device == "cpu":
+        cuda_available = False
+        mps_available = False
+    else:
+        cuda_available = raw_cuda
+        mps_available = raw_mps
+
     if cuda_available:
         device = "cuda"
         whisper_compute_type = "float16"
