@@ -138,56 +138,62 @@ REM [2/5] Verifikasi / Siapkan PyTorch Sesuai Target Hardware
 echo.
 echo [2/5] Memeriksa dan menyiapkan PyTorch untuk mode %TARGET_HW%...
 
-if /i "%TARGET_HW%"=="cpu" (
-    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(2 if '+cu' in v else 0)"
-    if errorlevel 2 (
-        echo       Mengganti PyTorch CUDA ke versi CPU ^(+cpu^)...
-        "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cpu
-        if errorlevel 1 (
-            echo [ERROR] Gagal menginstal PyTorch versi CPU.
-            goto :error
-        )
-    ) else (
-        if errorlevel 1 (
-            echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
-            goto :error
-        )
-    )
-    "%PYTHON_EXE%" -c "import torch; print('      Terverifikasi CPU build:', torch.__version__, '| cuda_available =', torch.cuda.is_available())"
+if /i "%TARGET_HW%"=="cpu" goto :prep_cpu
+goto :prep_cuda
+
+:prep_cpu
+"%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(2 if '+cu' in v else 0)"
+if errorlevel 2 (
+    echo       Mengganti PyTorch CUDA ke versi CPU ^(+cpu^)...
+    "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cpu
     if errorlevel 1 (
-        echo [ERROR] Verifikasi PyTorch CPU gagal.
+        echo [ERROR] Gagal menginstal PyTorch versi CPU.
         goto :error
     )
 ) else (
-    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(0 if '+cu' in v else 2)"
-    if errorlevel 2 (
-        echo       Menginstal PyTorch CUDA ^(cu124^) ke .venv...
-        "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu124
-        if errorlevel 1 (
-            echo [ERROR] Gagal menginstal PyTorch CUDA ^(cu124^). Periksa koneksi internet atau kompatibilitas versi Python.
-            goto :error
-        )
-    ) else (
-        if errorlevel 1 (
-            echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
-            goto :error
-        )
-    )
-    "%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; avail = torch.cuda.is_available(); print('      Terverifikasi CUDA build:', v, '| cuda_available =', avail); sys.exit(2 if '+cpu' in v else 0)"
-    if errorlevel 2 (
-        echo [ERROR] PyTorch masih versi +cpu setelah instalasi CUDA. Build dibatalkan agar tidak salah membungkus CPU-only.
-        goto :error
-    )
     if errorlevel 1 (
-        echo [ERROR] Verifikasi PyTorch CUDA gagal.
+        echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
         goto :error
-    )
-    "%PYTHON_EXE%" -c "import torch; exit(0 if torch.cuda.is_available() else 1)" >nul 2>&1
-    if errorlevel 1 (
-        echo       [INFO] torch.cuda.is_available()=False di PC build ini ^(kemungkinan tidak ada GPU/driver NVIDIA di PC build^).
-        echo              Wheel CUDA tetap dibundel dan akan aktif di PC tujuan yang memiliki GPU + Driver NVIDIA.
     )
 )
+"%PYTHON_EXE%" -c "import torch; print('      Terverifikasi CPU build:', torch.__version__, '| cuda_available =', torch.cuda.is_available())"
+if errorlevel 1 (
+    echo [ERROR] Verifikasi PyTorch CPU gagal.
+    goto :error
+)
+goto :prep_done
+
+:prep_cuda
+"%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; print('      PyTorch saat ini:', v); sys.exit(0 if '+cu' in v else 2)"
+if errorlevel 2 (
+    echo       Menginstal PyTorch CUDA ^(cu124^) ke .venv...
+    "%PYTHON_EXE%" -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu124
+    if errorlevel 1 (
+        echo [ERROR] Gagal menginstal PyTorch CUDA ^(cu124^). Periksa koneksi internet atau kompatibilitas versi Python.
+        goto :error
+    )
+) else (
+    if errorlevel 1 (
+        echo [ERROR] Gagal memeriksa versi PyTorch di .venv.
+        goto :error
+    )
+)
+"%PYTHON_EXE%" -c "import sys, torch; v = torch.__version__; avail = torch.cuda.is_available(); print('      Terverifikasi CUDA build:', v, '| cuda_available =', avail); sys.exit(2 if '+cpu' in v else 0)"
+if errorlevel 2 (
+    echo [ERROR] PyTorch masih versi +cpu setelah instalasi CUDA. Build dibatalkan agar tidak salah membungkus CPU-only.
+    goto :error
+)
+if errorlevel 1 (
+    echo [ERROR] Verifikasi PyTorch CUDA gagal.
+    goto :error
+)
+"%PYTHON_EXE%" -c "import torch; exit(0 if torch.cuda.is_available() else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo       [INFO] torch.cuda.is_available^(^)=False di PC build ini ^(kemungkinan tidak ada GPU/driver NVIDIA di PC build^).
+    echo              Wheel CUDA tetap dibundel dan akan aktif di PC tujuan yang memiliki GPU + Driver NVIDIA.
+)
+
+:prep_done
 
 REM [3/5] Build Python Sidecar
 echo.
