@@ -50,6 +50,12 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
   - `StemMixer.tsx`: Membatasi konkurensi unduh stem ke maksimal 4 worker agar 2 slot koneksi HTTP tetap tersedia untuk `/health`, `/key`, dan SSE lirik; menambahkan callback `onLoadingStemsChange`.
   - `StemMixerTab.tsx` & `page.tsx`: Menambahkan indikator `Memuat Stem Audio...` selama transfer stem berlangsung, menaikkan timeout *heartbeat* menjadi 8 detik, mengabaikan timeout sementara saat `isTransferringStems` aktif, serta mewajibkan 3x kegagalan berturut-turut (`consecutiveFailuresRef >= 3`) sebelum mengubah status ke `Server Sleeping / Terputus`.
 
+### Fase 8 — Perbaikan Build Sidecar (PyInstaller Python 3.10.0) & `build-installer.bat`
+- [x] **Akar Masalah PyInstaller:** Pada Python `3.10.0`, fungsi standar `dis._unpack_opargs` tidak mereset `extended_arg = 0` pada cabang opcode tanpa argumen (`bpo-45757`). Saat PyInstaller memindai bytecode modul besar (seperti `sympy.matrices.matrixbase.MatrixBase`), `dis._get_const_info` melempar `IndexError: tuple index out of range`.
+- [x] **Perbaikan `python-sidecar/build_sidecar.py`:** Menambahkan `_patch_python310_dis_unpack()` khusus Python `3.10.0`, memanggil `PyInstaller.__main__.run` secara in-process, serta mengarahkan `--workpath` dan `--specpath` eksplisit ke `desktop-tauri/python-sidecar/`.
+- [x] **Perbaikan `build-installer.bat`:** Menambahkan fallback deteksi `npm.cmd` dan `cargo.exe` (`%CARGO_HOME%\bin`, `%USERPROFILE%\.cargo\bin`), verifikasi file `.exe` sidecar hasil build, penyalinan spesifik `ffmpeg.exe` & `ffprobe.exe`, pengecekan `node_modules` untuk `desktop-tauri/` maupun `desktop-tauri/frontend/`, pengecekan `errorlevel` di setiap tahap, serta opsi `--no-pause` sambil mempertahankan `pause` default saat selesai atau error.
+- [x] **Verifikasi:** `build_sidecar.py` berhasil mem-build `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/vocal-remover-sidecar-x86_64-pc-windows-msvc.exe` (exit code `0`). `build-installer.bat --no-pause` terverifikasi mendeteksi prasyarat dengan benar (berhenti rapi dengan kode `1` di PC ini karena `cargo.exe` / Rust Toolchain belum terpasang).
+
 ---
 
 ## Keputusan Teknis Penting

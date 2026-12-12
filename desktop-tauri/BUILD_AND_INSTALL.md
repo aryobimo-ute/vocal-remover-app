@@ -21,11 +21,14 @@ cd desktop-tauri
 ```
 
 Script ini otomatis melakukan:
-1. Mendeteksi `.venv` Python lokal dan menginstal `pyinstaller` jika belum ada.
-2. Mem-bundle `python-sidecar/sidecar_entry.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
-3. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
-4. Menjalankan `npm run tauri:build` untuk menghasilkan installer final:
+1. Memeriksa ketersediaan `npm.cmd` (Node.js) dan `cargo.exe` (Rust, termasuk fallback ke `%CARGO_HOME%\bin` dan `%USERPROFILE%\.cargo\bin`).
+2. Mendeteksi `.venv` Python lokal (`python-sidecar\.venv`, `..\backend\.venv`, atau `..\.venv`) dan menginstal `pyinstaller` jika belum ada.
+3. Mem-bundle `python-sidecar/sidecar_entry.py` via `python-sidecar/build_sidecar.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
+4. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
+5. Memastikan `node_modules` tersedia di `desktop-tauri/` maupun `desktop-tauri/frontend/`, lalu menjalankan `npm run tauri:build` untuk menghasilkan installer final:
    - `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
+
+*(Untuk menjalankan skrip secara non-interaktif tanpa `pause`, gunakan `.\build-installer.bat --no-pause`.)*
 
 ---
 
@@ -52,3 +55,8 @@ Pengguna di PC tujuan **tidak perlu** menginstal Python, Node.js, Git, atau FFmp
   Binary PyInstaller terkadang memicu *false positive* pada Windows Defender / antivirus pihak ketiga. Jika sidecar gagal terhubung, tambahkan folder instalasi `Vocal Remover Studio` ke daftar pengecualian (*Exclusion*) antivirus.
 - **Mode `tauri:dev` Tetap Aman:**
   Konfigurasi `resources: ["binaries/**/*"]` di `tauri.conf.json` hanya dijalankan saat `tauri build`, sehingga `npm run tauri:dev` tetap berjalan cepat menggunakan `.venv` lokal.
+- **Error PyInstaller `IndexError: tuple index out of range` di `dis._get_const_info` (Python 3.10.0):**
+  - **Penyebab:** CPython 3.10.0 memiliki bug pada `dis._unpack_opargs` (tidak mereset `extended_arg = 0` pada instruksi tanpa argumen), sehingga saat PyInstaller `modulegraph` memindai bytecode modul besar (seperti `sympy.matrices.matrixbase`), indeks konstanta meluap.
+  - **Perbaikan:** `python-sidecar/build_sidecar.py` kini memanggil `PyInstaller.__main__.run` secara in-process dengan patch `_patch_python310_dis_unpack()` (khusus Python `3.10.0`) serta menetapkan `--workpath` dan `--specpath` ke folder `python-sidecar/` agar tidak mengotori direktori kerja pemanggil.
+- **Error `cargo.exe tidak ditemukan` saat menjalankan `build-installer.bat`:**
+  - Pastikan Rust Toolchain sudah terinstal dari `https://rustup.rs/` (beserta Visual Studio C++ Build Tools). `build-installer.bat` otomatis mencari `cargo.exe` di `PATH`, `%CARGO_HOME%\bin`, dan `%USERPROFILE%\.cargo\bin`, serta menahan jendela terminal (`pause`) saat gagal maupun selesai agar pesan error dapat dibaca.
