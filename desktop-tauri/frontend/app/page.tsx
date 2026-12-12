@@ -36,6 +36,11 @@ export default function HomePage() {
   const consecutiveFailuresRef = useRef(0);
   const hadConnectedOnceRef = useRef(false);
   const isTransferringRef = useRef(false);
+  const backendUrlRef = useRef("");
+
+  useEffect(() => {
+    backendUrlRef.current = backend?.url || "";
+  }, [backend?.url]);
 
   useEffect(() => {
     isTransferringRef.current = isTransferringStems;
@@ -45,7 +50,12 @@ export default function HomePage() {
   }, [isTransferringStems]);
 
   const probeServer = useCallback(async (url: string, isInitial = false) => {
-    const health = await fetchHealth(url, 8000);
+    let health = await fetchHealth(url, 8000);
+    if (!health && !isInitial) {
+      // Retry singkat 1x untuk menghindari false-disconnect akibat stale keep-alive socket / Wi-Fi power-save
+      await new Promise((r) => setTimeout(r, 400));
+      health = await fetchHealth(url, 5000);
+    }
     if (health && health.status === "ok") {
       consecutiveFailuresRef.current = 0;
       hadConnectedOnceRef.current = true;
@@ -62,8 +72,8 @@ export default function HomePage() {
     }
 
     consecutiveFailuresRef.current += 1;
-    // Butuh 3x gagal berturut-turut (~15 detik) sebelum menandai server terputus/sleep
-    if (isInitial || !hadConnectedOnceRef.current || consecutiveFailuresRef.current >= 3) {
+    // Butuh 4x gagal berturut-turut sebelum menandai server terputus/sleep
+    if (isInitial || !hadConnectedOnceRef.current || consecutiveFailuresRef.current >= 4) {
       setSidecarReady(false);
     }
     return false;
@@ -71,11 +81,32 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let probing = false;
+
+    async function runProbe(url: string, isInitial: boolean) {
+      if (!active || probing || !url) return;
+      probing = true;
+      try {
+        await probeServer(url, isInitial);
+      } finally {
+        probing = false;
+      }
+    }
+
+    function scheduleNext() {
+      if (!active) return;
+      timer = setTimeout(async () => {
+        if (!active) return;
+        await runProbe(backendUrlRef.current, false);
+        scheduleNext();
+      }, 6000);
+    }
 
     async function init() {
       const cfg = await getBackendConfig();
       if (!active) return;
+      backendUrlRef.current = cfg.url;
       setBackend(cfg);
 
       const savedOffline = getOfflineIndex();
@@ -96,15 +127,39 @@ export default function HomePage() {
       if (active && !ok && !cfg.isTauri && savedOffline.length > 0) {
         setActiveTab("stem-mixer");
       }
-      timer = setInterval(() => {
-        if (active) void probeServer(cfg.url, false);
-      }, 5000);
+      scheduleNext();
+    }
+
+    const handleWakeReconnect = () => {
+      if (!active || !backendUrlRef.current) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      void runProbe(backendUrlRef.current, false);
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleWakeReconnect);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleWakeReconnect);
+      window.addEventListener("online", handleWakeReconnect);
     }
 
     void init();
     return () => {
       active = false;
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleWakeReconnect);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleWakeReconnect);
+        window.removeEventListener("online", handleWakeReconnect);
+      }
     };
   }, [probeServer]);
 

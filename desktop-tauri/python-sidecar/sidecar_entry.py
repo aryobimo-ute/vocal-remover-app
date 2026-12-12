@@ -114,6 +114,7 @@ def main():
         log_level="info",
         access_log=False,
         use_colors=False,
+        timeout_keep_alive=75,
     )
 
 
