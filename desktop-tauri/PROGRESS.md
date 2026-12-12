@@ -69,6 +69,7 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] **UI Library & Dual-Mode Loader (`StemMixerTab.tsx`, `StemMixer.tsx`):** Menambahkan tombol **Simpan Offline** dengan progres per stem, badge **Offline Ready**, tombol **Hapus Offline**, serta pemuatan audio/key/lirik lokal otomatis saat offline.
 - [x] **Mode Offline Fallback (`page.tsx`, `VocalSubtitleTab.tsx`):** Mengizinkan pengguna Android langsung masuk ke **Tab 2 (Mixer)** & **Tab 3 (Metronome)** saat server PC mati jika memiliki lagu offline, sambil membatasi fitur AI yang membutuhkan PC server.
 - [x] **Dokumentasi:** Memperbarui `MOBILE_LAN_SETUP.md` dengan panduan penggunaan *Offline Library*, catatan ukuran `.wav`, dan matriks fitur offline vs online.
+- [x] **Perbaikan Crash OOM Simpan Offline Android (`offlineStorage.ts`):** Mengganti `fetch` paralel + konversi Base64 `Filesystem.writeFile` (yang memicu *OutOfMemoryError* di WebView/Capacitor bridge) menjadi pengunduhan berurutan satu per satu via `Filesystem.mkdir(..., recursive: true)` + `Filesystem.downloadFile(...)` native streaming langsung ke `Directory.Data`.
 
 ---
 

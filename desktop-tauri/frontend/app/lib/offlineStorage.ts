@@ -21,14 +21,35 @@ export type OfflineDownloadProgress = {
   bytesDownloaded: number;
 };
 
+type CapacitorListenerHandle = {
+  remove: () => Promise<void>;
+};
+
 type CapacitorFilesystemPlugin = {
-  writeFile: (opts: {
+  mkdir: (opts: {
     path: string;
-    data: string;
     directory: string;
-    encoding?: string;
     recursive?: boolean;
-  }) => Promise<{ uri: string }>;
+  }) => Promise<void>;
+  stat: (opts: {
+    path: string;
+    directory: string;
+  }) => Promise<{ size: number }>;
+  downloadFile: (opts: {
+    url: string;
+    path: string;
+    directory: string;
+    progress?: boolean;
+    recursive?: boolean;
+  }) => Promise<{ path?: string }>;
+  addListener?: (
+    eventName: "progress",
+    listenerFunc: (progress: {
+      url: string;
+      bytes: number;
+      contentLength: number;
+    }) => void,
+  ) => Promise<CapacitorListenerHandle>;
   readFile: (opts: {
     path: string;
     directory: string;
@@ -69,23 +90,16 @@ export function isNativeOfflineStorage(): boolean {
   return Boolean(getCapacitorFs());
 }
 
+function safeSegment(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 function stemRelPath(jobId: string, stem: StemName): string {
-  return `offline_library/${jobId}/${stem}.wav`;
+  return `offline_library/${safeSegment(jobId)}/${safeSegment(stem)}.wav`;
 }
 
 function dirRelPath(jobId: string): string {
-  return `offline_library/${jobId}`;
-}
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
+  return `offline_library/${safeSegment(jobId)}`;
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -209,24 +223,6 @@ export function formatBytes(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-async function saveStemBinary(
-  jobId: string,
-  stem: StemName,
-  buffer: ArrayBuffer,
-): Promise<void> {
-  const fs = getCapacitorFs();
-  if (fs) {
-    await fs.writeFile({
-      path: stemRelPath(jobId, stem),
-      data: arrayBufferToBase64(buffer),
-      directory: DATA_DIR,
-      recursive: true,
-    });
-    return;
-  }
-  await idbPut(`${jobId}/${stem}`, buffer);
-}
-
 export async function loadOfflineStemBuffer(
   jobId: string,
   stem: StemName,
@@ -340,6 +336,24 @@ export async function removeOfflineTrack(jobId: string): Promise<void> {
   }
 }
 
+async function ensureNativeDir(
+  fs: CapacitorFilesystemPlugin,
+  jobId: string,
+): Promise<void> {
+  try {
+    await fs.mkdir({
+      path: dirRelPath(jobId),
+      directory: DATA_DIR,
+      recursive: true,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/exist/i.test(msg)) {
+      throw err;
+    }
+  }
+}
+
 export async function downloadTrackOffline(
   apiUrl: string,
   item: LibraryItem,
@@ -348,40 +362,98 @@ export async function downloadTrackOffline(
   const stems = item.stems;
   let completedStems = 0;
   let bytesDownloaded = 0;
+  const fs = getCapacitorFs();
+  let progressHandle: CapacitorListenerHandle | null = null;
+  let activeStem: StemName = stems[0] ?? "drums";
+  let activeStemUrl = "";
 
   try {
-    const queue = [...stems];
-    const workerCount = Math.min(3, queue.length || 1);
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (queue.length > 0) {
-          const stem = queue.shift();
-          if (!stem) break;
-          onProgress?.({
-            jobId: item.job_id,
-            completedStems,
-            totalStems: stems.length,
-            currentStem: stem,
-            bytesDownloaded,
-          });
-          const res = await fetch(`${apiUrl}/stem/${item.job_id}/${stem}`);
-          if (!res.ok) {
-            throw new Error(`Gagal mengunduh stem '${stem}' (status ${res.status})`);
-          }
-          const buf = await res.arrayBuffer();
-          await saveStemBinary(item.job_id, stem, buf);
-          bytesDownloaded += buf.byteLength;
-          completedStems += 1;
-          onProgress?.({
-            jobId: item.job_id,
-            completedStems,
-            totalStems: stems.length,
-            currentStem: stem,
-            bytesDownloaded,
-          });
+    if (fs) {
+      await ensureNativeDir(fs, item.job_id);
+      if (fs.addListener) {
+        try {
+          progressHandle = await Promise.resolve(
+            fs.addListener("progress", (ev) => {
+              if (activeStemUrl && ev.url === activeStemUrl) {
+                onProgress?.({
+                  jobId: item.job_id,
+                  completedStems,
+                  totalStems: stems.length,
+                  currentStem: activeStem,
+                  bytesDownloaded: bytesDownloaded + (ev.bytes || 0),
+                });
+              }
+            }),
+          );
+        } catch {
+          progressHandle = null;
         }
-      }),
-    );
+      }
+
+      // Unduh berurutan satu per satu langsung via native HTTP -> disk (tanpa RAM/Base64 bridge)
+      for (const stem of stems) {
+        activeStem = stem;
+        activeStemUrl = `${apiUrl}/stem/${item.job_id}/${stem}`;
+        onProgress?.({
+          jobId: item.job_id,
+          completedStems,
+          totalStems: stems.length,
+          currentStem: stem,
+          bytesDownloaded,
+        });
+
+        const targetPath = stemRelPath(item.job_id, stem);
+        await fs.downloadFile({
+          url: activeStemUrl,
+          path: targetPath,
+          directory: DATA_DIR,
+          progress: true,
+          recursive: true,
+        });
+
+        try {
+          const info = await fs.stat({ path: targetPath, directory: DATA_DIR });
+          bytesDownloaded += info.size || 0;
+        } catch {
+          // Abaikan jika stat gagal
+        }
+
+        completedStems += 1;
+        onProgress?.({
+          jobId: item.job_id,
+          completedStems,
+          totalStems: stems.length,
+          currentStem: stem,
+          bytesDownloaded,
+        });
+      }
+    } else {
+      // Fallback Web / Browser: unduh berurutan satu per satu agar hemat memori
+      for (const stem of stems) {
+        onProgress?.({
+          jobId: item.job_id,
+          completedStems,
+          totalStems: stems.length,
+          currentStem: stem,
+          bytesDownloaded,
+        });
+        const res = await fetch(`${apiUrl}/stem/${item.job_id}/${stem}`);
+        if (!res.ok) {
+          throw new Error(`Gagal mengunduh stem '${stem}' (status ${res.status})`);
+        }
+        const buf = await res.arrayBuffer();
+        await idbPut(`${item.job_id}/${stem}`, buf);
+        bytesDownloaded += buf.byteLength;
+        completedStems += 1;
+        onProgress?.({
+          jobId: item.job_id,
+          completedStems,
+          totalStems: stems.length,
+          currentStem: stem,
+          bytesDownloaded,
+        });
+      }
+    }
 
     onProgress?.({
       jobId: item.job_id,
@@ -443,5 +515,9 @@ export async function downloadTrackOffline(
   } catch (err) {
     await removeOfflineTrack(item.job_id).catch(() => {});
     throw err;
+  } finally {
+    if (progressHandle?.remove) {
+      await Promise.resolve(progressHandle.remove()).catch(() => {});
+    }
   }
 }

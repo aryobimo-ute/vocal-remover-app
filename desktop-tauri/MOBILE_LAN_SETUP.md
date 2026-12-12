@@ -80,5 +80,6 @@ Aplikasi Android mendukung penyimpanan lagu dari library PC ke penyimpanan inter
 
 ### Catatan Ukuran & Fitur Offline vs Online
 - **Ukuran Penyimpanan:** Setiap lagu dengan 6 stem `.wav` stereo 44.1 kHz memakan sekitar **200–350 MB** di penyimpanan internal HP.
+- **Mekanisme Unduh Hemat Memori (Anti-OOM):** Di Android, pengunduhan stem dilakukan berurutan satu per satu langsung melalui `Filesystem.downloadFile` native (`Directory.Data`) dengan *streaming* 1 KB buffer ke disk tanpa melewati memori JS/`ArrayBuffer`/Base64 *bridge*.
 - **Berjalan Penuh Offline:** Mixer 6-stem, preset, loop A-B, transpose/pitch shift, metronome & beat-sync, tampilan key & lirik yang sudah terunduh, serta Tab 3 (Metronome).
 - **Tetap Membutuhkan PC Server:** Tab 1 (*Hapus Vokal & Auto Subtitle*), pemisahan stem lagu baru, generate lirik AI baru, deteksi key baru, dan *reanalyze* beat via server.
