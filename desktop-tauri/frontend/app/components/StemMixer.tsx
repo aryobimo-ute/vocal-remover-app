@@ -79,6 +79,19 @@ export default function StemMixer({
     Partial<Record<StemName, AudioBuffer>>
   >({});
   const [loadingStems, setLoadingStems] = useState(true);
+  const [loadProgress, setLoadProgress] = useState<{
+    completed: number;
+    total: number;
+    currentStem: StemName | null;
+    isOffline: boolean;
+    phase: "reading" | "decoding";
+  }>({
+    completed: 0,
+    total: stems.length,
+    currentStem: stems[0] ?? null,
+    isOffline: false,
+    phase: "reading",
+  });
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -730,15 +743,30 @@ export default function StemMixer({
           );
         }
 
-        // Batasi konkurensi ke 4 agar pool koneksi HTTP/1.1 browser (maks 6/origin)
-        // tetap menyisakan slot untuk health check, key, dan lirik SSE.
+        let completedCount = 0;
+        setLoadProgress({
+          completed: 0,
+          total: stems.length,
+          currentStem: stems[0] ?? null,
+          isOffline: useOffline,
+          phase: "reading",
+        });
+
+        // Batasi konkurensi ke 2 (offline lokal) / 4 (online HTTP) agar memori WebView & pool koneksi aman
         const queue = [...stems];
-        const workerCount = Math.min(4, queue.length);
+        const workerCount = Math.min(useOffline ? 2 : 4, queue.length);
         await Promise.all(
           Array.from({ length: workerCount }, async () => {
             while (queue.length > 0 && !cancelled) {
               const s = queue.shift();
               if (!s) break;
+              setLoadProgress({
+                completed: completedCount,
+                total: stems.length,
+                currentStem: s,
+                isOffline: useOffline,
+                phase: "reading",
+              });
               let arr: ArrayBuffer;
               if (useOffline) {
                 arr = await loadOfflineStemBuffer(jobId, s);
@@ -751,9 +779,27 @@ export default function StemMixer({
                 }
                 arr = await res.arrayBuffer();
               }
+              if (cancelled) break;
+              setLoadProgress({
+                completed: completedCount,
+                total: stems.length,
+                currentStem: s,
+                isOffline: useOffline,
+                phase: "decoding",
+              });
               const decoded = await tempCtx!.decodeAudioData(arr);
               loaded[s] = decoded;
               if (decoded.duration > maxDur) maxDur = decoded.duration;
+              completedCount += 1;
+              if (!cancelled) {
+                setLoadProgress({
+                  completed: completedCount,
+                  total: stems.length,
+                  currentStem: s,
+                  isOffline: useOffline,
+                  phase: "decoding",
+                });
+              }
             }
           }),
         );
@@ -1587,10 +1633,34 @@ export default function StemMixer({
   }, [gateEnabled, updateGate]);
 
   if (loadingStems) {
+    const total = Math.max(1, loadProgress.total);
+    const pct = Math.min(100, Math.round((loadProgress.completed / total) * 100));
     return (
-      <p className="text-sm text-zinc-400">
-        Memuat &amp; mendekode 6 stem audio secara paralel...
-      </p>
+      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-zinc-200 font-medium">
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
+            <span>
+              {loadProgress.isOffline
+                ? "Memuat audio stem dari penyimpanan lokal..."
+                : "Mengunduh & menyiapkan audio stem..."}
+            </span>
+          </div>
+          <span className="font-mono text-emerald-400">
+            {loadProgress.completed}/{total} ({pct}%)
+          </span>
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+          <div
+            className="h-full rounded-full bg-emerald-500 transition-all duration-200"
+            style={{ width: `${Math.max(6, pct)}%` }}
+          />
+        </div>
+        <p className="text-[11px] font-mono text-zinc-400">
+          {loadProgress.phase === "decoding" ? "Mendekode" : "Membaca"} stem:{" "}
+          {loadProgress.currentStem ?? "..."} • Menyiapkan Mixer
+        </p>
+      </div>
     );
   }
 

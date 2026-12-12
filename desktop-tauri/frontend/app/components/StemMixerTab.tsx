@@ -62,12 +62,14 @@ export default function StemMixerTab({
   serverConnected = true,
   onBusyTransferChange,
   onOfflineCountChange,
+  onConnectionIssue,
 }: {
   backend: BackendConfig;
   isActive: boolean;
   serverConnected?: boolean;
   onBusyTransferChange?: (busy: boolean) => void;
   onOfflineCountChange?: (count: number) => void;
+  onConnectionIssue?: () => void;
 }) {
   const [sourceType, setSourceType] = useState<"file" | "youtube">("file");
   const [media, setMedia] = useState<SelectedLocalMedia>({
@@ -105,8 +107,12 @@ export default function StemMixerTab({
   const [activeTrack, setActiveTrack] = useState<ActiveMixerTrack | null>(
     readInitialActiveTrack,
   );
+  const [mixerLoading, setMixerLoading] = useState(false);
   const activeTrackRef = useRef<ActiveMixerTrack | null>(activeTrack);
   const pendingTitleRef = useRef<string>("");
+  const mixerSectionRef = useRef<HTMLDivElement | null>(null);
+  const prevServerConnectedRef = useRef<boolean>(serverConnected);
+  const shouldScrollToMixerRef = useRef<boolean>(false);
 
   const syncOfflineState = useCallback(() => {
     const items = getOfflineIndex();
@@ -145,7 +151,13 @@ export default function StemMixerTab({
     });
 
     fetch(`${backend.url}/stem-library`)
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) {
+          if (active) onConnectionIssue?.();
+          return null;
+        }
+        return res.json();
+      })
       .then((data: { items?: LibraryItem[] } | null) => {
         if (!active || !data || !Array.isArray(data.items)) return;
         const items = mergeWithOfflineLibrary(data.items);
@@ -172,6 +184,7 @@ export default function StemMixerTab({
       .catch(() => {
         if (active) {
           setLibrary(mergeWithOfflineLibrary(null));
+          onConnectionIssue?.();
         }
       })
       .finally(() => {
@@ -181,7 +194,7 @@ export default function StemMixerTab({
     return () => {
       active = false;
     };
-  }, [backend.url, mergeWithOfflineLibrary, syncOfflineState]);
+  }, [backend.url, mergeWithOfflineLibrary, syncOfflineState, onConnectionIssue]);
 
   const handleRefreshLibrary = useCallback(async () => {
     setLoadingLibrary(true);
@@ -189,6 +202,7 @@ export default function StemMixerTab({
       const res = await fetch(`${backend.url}/stem-library`);
       if (!res.ok) {
         setLibrary(mergeWithOfflineLibrary(null));
+        onConnectionIssue?.();
         return;
       }
       const data: { items?: LibraryItem[] } = await res.json();
@@ -216,10 +230,26 @@ export default function StemMixerTab({
       }
     } catch {
       setLibrary(mergeWithOfflineLibrary(null));
+      onConnectionIssue?.();
     } finally {
       setLoadingLibrary(false);
     }
-  }, [backend.url, mergeWithOfflineLibrary]);
+  }, [backend.url, mergeWithOfflineLibrary, onConnectionIssue]);
+
+  // Sinkronkan daftar library secara serempak saat status koneksi global berubah
+  useEffect(() => {
+    const prev = prevServerConnectedRef.current;
+    if (prev === serverConnected) return;
+    prevServerConnectedRef.current = serverConnected;
+
+    if (!serverConnected) {
+      void Promise.resolve().then(() => {
+        setLibrary(mergeWithOfflineLibrary(null));
+      });
+    } else {
+      void Promise.resolve().then(() => handleRefreshLibrary());
+    }
+  }, [serverConnected, mergeWithOfflineLibrary, handleRefreshLibrary]);
 
   useEffect(() => {
     try {
@@ -498,6 +528,16 @@ export default function StemMixerTab({
   }
 
   function handleSelectFromLibrary(item: LibraryItem) {
+    if (activeTrackRef.current?.jobId === item.job_id) {
+      mixerSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+      return;
+    }
+    shouldScrollToMixerRef.current = true;
+    setMixerLoading(true);
+    onBusyTransferChange?.(true);
     setActiveTrack({
       jobId: item.job_id,
       title: item.title,
@@ -508,6 +548,20 @@ export default function StemMixerTab({
       settings: item.mixer_settings ?? null,
     });
   }
+
+  useEffect(() => {
+    if (!activeTrack?.jobId || !libraryLoaded || !shouldScrollToMixerRef.current) {
+      return;
+    }
+    shouldScrollToMixerRef.current = false;
+    const t = window.setTimeout(() => {
+      mixerSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [activeTrack?.jobId, libraryLoaded]);
 
   function handleStartRename(item: LibraryItem) {
     setConfirmingDeleteId(null);
@@ -580,6 +634,14 @@ export default function StemMixerTab({
   const totalOfflineBytes = getTotalOfflineBytes();
   const offlineCount = Object.keys(offlineMap).length;
 
+  const handleMixerLoadingChange = useCallback(
+    (busy: boolean) => {
+      setMixerLoading(busy);
+      onBusyTransferChange?.(busy);
+    },
+    [onBusyTransferChange],
+  );
+
   return (
     <div className="space-y-6">
       <div>
@@ -601,6 +663,12 @@ export default function StemMixerTab({
               {offlineCount > 0 && (
                 <span className="ml-2 inline-flex items-center rounded-full border border-sky-800 bg-sky-950/60 px-2 py-0.5 text-[10px] font-mono text-sky-300">
                   {offlineCount} Offline • {formatBytes(totalOfflineBytes)}
+                </span>
+              )}
+              {mixerLoading && (
+                <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-emerald-700 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  Memuat Mixer...
                 </span>
               )}
             </h3>
@@ -757,7 +825,11 @@ export default function StemMixerTab({
                           : "bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
                       }`}
                     >
-                      {isSelected ? "Sedang Dibuka" : "Buka di Mixer"}
+                      {isSelected
+                        ? mixerLoading
+                          ? "Memuat..."
+                          : "Sedang Dibuka"
+                        : "Buka di Mixer"}
                     </button>
                     {!backend.isTauri && !isEditing && !isConfirmingDelete && (
                       offlineMeta ? (
@@ -934,11 +1006,17 @@ export default function StemMixerTab({
 
       {/* Mixer Aktif */}
       {activeTrack && libraryLoaded && activeTrack.stems.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
+        <div ref={mixerSectionRef} className="space-y-2 scroll-mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-mono text-emerald-400">
               MIXER AKTIF: {activeTrack.title}
             </span>
+            {mixerLoading && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-800 bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-mono text-sky-300">
+                <span className="h-2 w-2 rounded-full bg-sky-400 animate-ping" />
+                Menyiapkan Mixer...
+              </span>
+            )}
           </div>
           <StemMixer
             key={activeTrack.jobId}
@@ -951,7 +1029,7 @@ export default function StemMixerTab({
             initialSettings={activeTrack.settings ?? null}
             onSyncChange={handlePersistSyncToLibrary}
             onSettingsChange={handlePersistSettingsToLibrary}
-            onLoadingStemsChange={onBusyTransferChange}
+            onLoadingStemsChange={handleMixerLoadingChange}
           />
         </div>
       )}

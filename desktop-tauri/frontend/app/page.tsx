@@ -50,11 +50,11 @@ export default function HomePage() {
   }, [isTransferringStems]);
 
   const probeServer = useCallback(async (url: string, isInitial = false) => {
-    let health = await fetchHealth(url, 8000);
+    let health = await fetchHealth(url, 4500);
     if (!health && !isInitial) {
       // Retry singkat 1x untuk menghindari false-disconnect akibat stale keep-alive socket / Wi-Fi power-save
-      await new Promise((r) => setTimeout(r, 400));
-      health = await fetchHealth(url, 5000);
+      await new Promise((r) => setTimeout(r, 350));
+      health = await fetchHealth(url, 3500);
     }
     if (health && health.status === "ok") {
       consecutiveFailuresRef.current = 0;
@@ -72,11 +72,28 @@ export default function HomePage() {
     }
 
     consecutiveFailuresRef.current += 1;
-    // Butuh 4x gagal berturut-turut sebelum menandai server terputus/sleep
-    if (isInitial || !hadConnectedOnceRef.current || consecutiveFailuresRef.current >= 4) {
+    // probeServer sudah melakukan 1x retry internal, jadi 1 siklus gagal (2x /health gagal) cukup untuk menandai terputus
+    if (isInitial || !hadConnectedOnceRef.current || consecutiveFailuresRef.current >= 1) {
       setSidecarReady(false);
     }
     return false;
+  }, []);
+
+  const handleReportConnectionIssue = useCallback(async () => {
+    const url = backendUrlRef.current;
+    if (!url || isTransferringRef.current) return;
+    const health = await fetchHealth(url, 2500);
+    if (health && health.status === "ok") {
+      consecutiveFailuresRef.current = 0;
+      hadConnectedOnceRef.current = true;
+      setHardware(health.hardware);
+      setActiveJobs(health.active_jobs ?? 0);
+      setSidecarReady(true);
+      setHadConnectedOnce(true);
+      return;
+    }
+    consecutiveFailuresRef.current = 2;
+    setSidecarReady(false);
   }, []);
 
   useEffect(() => {
@@ -341,6 +358,7 @@ export default function HomePage() {
             serverConnected={sidecarReady}
             onBusyTransferChange={setIsTransferringStems}
             onOfflineCountChange={setOfflineCount}
+            onConnectionIssue={handleReportConnectionIssue}
           />
         ) : (
           <MetronomeTab />
