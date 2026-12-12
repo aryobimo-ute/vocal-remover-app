@@ -2,6 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelJobRequest, subscribeJobEvents } from "../lib/api";
+import {
+  downloadTrackOffline,
+  formatBytes,
+  getOfflineIndex,
+  getTotalOfflineBytes,
+  removeOfflineTrack,
+  updateOfflineTrackMeta,
+  type OfflineDownloadProgress,
+  type OfflineTrackMeta,
+} from "../lib/offlineStorage";
 import { openOutputFolder } from "../lib/tauri";
 import type {
   BackendConfig,
@@ -49,11 +59,15 @@ function readInitialActiveTrack(): ActiveMixerTrack | null {
 export default function StemMixerTab({
   backend,
   isActive,
+  serverConnected = true,
   onBusyTransferChange,
+  onOfflineCountChange,
 }: {
   backend: BackendConfig;
   isActive: boolean;
+  serverConnected?: boolean;
   onBusyTransferChange?: (busy: boolean) => void;
+  onOfflineCountChange?: (count: number) => void;
 }) {
   const [sourceType, setSourceType] = useState<"file" | "youtube">("file");
   const [media, setMedia] = useState<SelectedLocalMedia>({
@@ -80,6 +94,13 @@ export default function StemMixerTab({
     null,
   );
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
+  const [offlineMap, setOfflineMap] = useState<Record<string, OfflineTrackMeta>>(
+    {},
+  );
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] =
+    useState<OfflineDownloadProgress | null>(null);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
 
   const [activeTrack, setActiveTrack] = useState<ActiveMixerTrack | null>(
     readInitialActiveTrack,
@@ -87,17 +108,47 @@ export default function StemMixerTab({
   const activeTrackRef = useRef<ActiveMixerTrack | null>(activeTrack);
   const pendingTitleRef = useRef<string>("");
 
+  const syncOfflineState = useCallback(() => {
+    const items = getOfflineIndex();
+    const map: Record<string, OfflineTrackMeta> = {};
+    for (const it of items) {
+      map[it.job_id] = it;
+    }
+    setOfflineMap(map);
+    onOfflineCountChange?.(items.length);
+    return items;
+  }, [onOfflineCountChange]);
+
+  const mergeWithOfflineLibrary = useCallback(
+    (onlineItems: LibraryItem[] | null) => {
+      const offlineItems = syncOfflineState();
+      if (!onlineItems) {
+        return offlineItems;
+      }
+      const onlineIds = new Set(onlineItems.map((x) => x.job_id));
+      const offlineOnly = offlineItems.filter((x) => !onlineIds.has(x.job_id));
+      return [...onlineItems, ...offlineOnly];
+    },
+    [syncOfflineState],
+  );
+
   useEffect(() => {
     activeTrackRef.current = activeTrack;
   }, [activeTrack]);
 
   useEffect(() => {
     let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const initialOffline = syncOfflineState();
+      setLibrary((prev) => (prev.length === 0 ? initialOffline : prev));
+    });
+
     fetch(`${backend.url}/stem-library`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { items?: LibraryItem[] } | null) => {
         if (!active || !data || !Array.isArray(data.items)) return;
-        const items = data.items;
+        const items = mergeWithOfflineLibrary(data.items);
         setLibrary(items);
 
         const currentActive = activeTrackRef.current;
@@ -118,7 +169,11 @@ export default function StemMixerTab({
           }
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) {
+          setLibrary(mergeWithOfflineLibrary(null));
+        }
+      })
       .finally(() => {
         if (active) setLibraryLoaded(true);
       });
@@ -126,15 +181,20 @@ export default function StemMixerTab({
     return () => {
       active = false;
     };
-  }, [backend.url]);
+  }, [backend.url, mergeWithOfflineLibrary, syncOfflineState]);
 
   const handleRefreshLibrary = useCallback(async () => {
     setLoadingLibrary(true);
     try {
       const res = await fetch(`${backend.url}/stem-library`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        setLibrary(mergeWithOfflineLibrary(null));
+        return;
+      }
       const data: { items?: LibraryItem[] } = await res.json();
-      const items = Array.isArray(data.items) ? data.items : [];
+      const items = mergeWithOfflineLibrary(
+        Array.isArray(data.items) ? data.items : [],
+      );
       setLibrary(items);
 
       const currentActive = activeTrackRef.current;
@@ -155,11 +215,11 @@ export default function StemMixerTab({
         }
       }
     } catch {
-      // Abaikan
+      setLibrary(mergeWithOfflineLibrary(null));
     } finally {
       setLoadingLibrary(false);
     }
-  }, [backend.url]);
+  }, [backend.url, mergeWithOfflineLibrary]);
 
   useEffect(() => {
     try {
@@ -227,6 +287,25 @@ export default function StemMixerTab({
 
   const handlePersistSyncToLibrary = useCallback(
     async (targetJobId: string, nextBpm: number, nextBeatOffsetSec: number) => {
+      updateOfflineTrackMeta(targetJobId, {
+        detected_bpm: nextBpm,
+        beat_offset_sec: nextBeatOffsetSec,
+      });
+      syncOfflineState();
+      setLibrary((prev) =>
+        prev.map((x) =>
+          x.job_id === targetJobId
+            ? {
+                ...x,
+                detected_bpm: nextBpm,
+                beat_offset_sec: nextBeatOffsetSec,
+              }
+            : x,
+        ),
+      );
+
+      if (!serverConnected) return;
+
       try {
         const res = await fetch(`${backend.url}/stem-library/${targetJobId}`, {
           method: "PATCH",
@@ -244,6 +323,10 @@ export default function StemMixerTab({
             : nextBeatOffsetSec;
         const savedBpm = data.item?.detected_bpm ?? nextBpm;
 
+        updateOfflineTrackMeta(targetJobId, {
+          detected_bpm: savedBpm,
+          beat_offset_sec: savedOffset,
+        });
         setLibrary((prev) =>
           prev.map((x) =>
             x.job_id === targetJobId
@@ -277,11 +360,13 @@ export default function StemMixerTab({
         // Abaikan
       }
     },
-    [backend.url],
+    [backend.url, serverConnected, syncOfflineState],
   );
 
   const handlePersistSettingsToLibrary = useCallback(
     async (targetJobId: string, settings: MixerSettings) => {
+      updateOfflineTrackMeta(targetJobId, { mixer_settings: settings });
+      syncOfflineState();
       setLibrary((prev) =>
         prev.map((x) =>
           x.job_id === targetJobId ? { ...x, mixer_settings: settings } : x,
@@ -291,6 +376,7 @@ export default function StemMixerTab({
       if (currentActive && currentActive.jobId === targetJobId) {
         activeTrackRef.current = { ...currentActive, settings };
       }
+      if (!serverConnected) return;
       try {
         await fetch(`${backend.url}/stem-library/${targetJobId}`, {
           method: "PATCH",
@@ -301,7 +387,55 @@ export default function StemMixerTab({
         // Abaikan
       }
     },
-    [backend.url],
+    [backend.url, serverConnected, syncOfflineState],
+  );
+
+  const handleDownloadOffline = useCallback(
+    async (item: LibraryItem) => {
+      if (downloadingId) return;
+      setOfflineError(null);
+      setDownloadingId(item.job_id);
+      setDownloadProgress({
+        jobId: item.job_id,
+        completedStems: 0,
+        totalStems: item.stems.length,
+        currentStem: item.stems[0] ?? "metadata",
+        bytesDownloaded: 0,
+      });
+      onBusyTransferChange?.(true);
+      try {
+        await downloadTrackOffline(backend.url, item, (prog) => {
+          setDownloadProgress(prog);
+        });
+        syncOfflineState();
+      } catch (err) {
+        setOfflineError(
+          err instanceof Error
+            ? err.message
+            : "Gagal mengunduh lagu ke penyimpanan offline.",
+        );
+      } finally {
+        setDownloadingId(null);
+        setDownloadProgress(null);
+        onBusyTransferChange?.(false);
+      }
+    },
+    [backend.url, downloadingId, onBusyTransferChange, syncOfflineState],
+  );
+
+  const handleRemoveOffline = useCallback(
+    async (targetJobId: string) => {
+      setOfflineError(null);
+      await removeOfflineTrack(targetJobId);
+      const remainingOffline = syncOfflineState();
+      if (!serverConnected) {
+        setLibrary(remainingOffline);
+        if (activeTrackRef.current?.jobId === targetJobId) {
+          setActiveTrack(null);
+        }
+      }
+    },
+    [serverConnected, syncOfflineState],
   );
 
   async function handleSeparate(e: React.FormEvent) {
@@ -438,9 +572,13 @@ export default function StemMixerTab({
   );
   const pct = jobData?.progress ?? (loading ? 1 : 0);
   const canSubmit =
+    serverConnected &&
     !loading &&
     ((sourceType === "file" && Boolean(media.file || media.localPath)) ||
       (sourceType === "youtube" && Boolean(youtubeUrl.trim())));
+
+  const totalOfflineBytes = getTotalOfflineBytes();
+  const offlineCount = Object.keys(offlineMap).length;
 
   return (
     <div className="space-y-6">
@@ -460,9 +598,14 @@ export default function StemMixerTab({
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-zinc-100">
               Library Lagu Terpisah ({library.length})
+              {offlineCount > 0 && (
+                <span className="ml-2 inline-flex items-center rounded-full border border-sky-800 bg-sky-950/60 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                  {offlineCount} Offline • {formatBytes(totalOfflineBytes)}
+                </span>
+              )}
             </h3>
             <p className="text-xs text-zinc-400">
-              Klik lagu untuk langsung masuk ke mixer tanpa extract/pisah ulang.
+              Klik lagu untuk masuk ke mixer. Simpan offline agar bisa diputar tanpa PC server.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -495,6 +638,12 @@ export default function StemMixerTab({
           />
         )}
 
+        {offlineError && (
+          <p className="rounded-lg bg-red-950/60 border border-red-800 p-2.5 text-xs text-red-300">
+            {offlineError}
+          </p>
+        )}
+
         {filteredLibrary.length === 0 ? (
           <p className="text-xs text-zinc-500 py-2">
             {library.length === 0
@@ -509,6 +658,9 @@ export default function StemMixerTab({
               const isSaving = savingTitleId === item.job_id;
               const isConfirmingDelete = confirmingDeleteId === item.job_id;
               const isDeleting = deletingJobId === item.job_id;
+              const offlineMeta = offlineMap[item.job_id];
+              const isDownloadingThis = downloadingId === item.job_id;
+              const canOpenThis = serverConnected || Boolean(offlineMeta);
               const itemOffset =
                 typeof item.beat_offset_sec === "number"
                   ? item.beat_offset_sec
@@ -573,7 +725,20 @@ export default function StemMixerTab({
                     <p className="text-[11px] font-mono text-zinc-400">
                       {item.detected_bpm} BPM • sync {itemOffset.toFixed(2)}s •{" "}
                       {item.stems.length} stem • {item.created_at}
+                      {offlineMeta && (
+                        <span className="ml-2 inline-flex items-center rounded bg-sky-950/80 border border-sky-800/80 px-1.5 py-0.5 text-[10px] text-sky-300">
+                          Offline Ready ({formatBytes(offlineMeta.total_bytes)})
+                        </span>
+                      )}
                     </p>
+                    {isDownloadingThis && downloadProgress && (
+                      <p className="text-[11px] text-sky-300 mt-1 font-mono">
+                        Mengunduh stem {downloadProgress.completedStems}/
+                        {downloadProgress.totalStems} (
+                        {downloadProgress.currentStem}) •{" "}
+                        {formatBytes(downloadProgress.bytesDownloaded)}
+                      </p>
+                    )}
                     {isConfirmingDelete && (
                       <p className="text-xs text-red-300 mt-1">
                         Hapus lagu ini dari library beserta file stem-nya?
@@ -585,7 +750,7 @@ export default function StemMixerTab({
                     <button
                       type="button"
                       onClick={() => handleSelectFromLibrary(item)}
-                      disabled={isDeleting}
+                      disabled={isDeleting || !canOpenThis}
                       className={`rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
                         isSelected
                           ? "bg-emerald-600 text-white"
@@ -594,6 +759,31 @@ export default function StemMixerTab({
                     >
                       {isSelected ? "Sedang Dibuka" : "Buka di Mixer"}
                     </button>
+                    {!backend.isTauri && !isEditing && !isConfirmingDelete && (
+                      offlineMeta ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveOffline(item.job_id)}
+                          disabled={isDeleting || Boolean(downloadingId)}
+                          className="rounded-lg border border-sky-800 bg-sky-950/40 px-2.5 py-1.5 text-xs text-sky-300 hover:bg-red-950/50 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
+                        >
+                          Hapus Offline
+                        </button>
+                      ) : (
+                        serverConnected && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadOffline(item)}
+                            disabled={isDeleting || Boolean(downloadingId)}
+                            className="rounded-lg border border-sky-700 bg-sky-950/40 px-2.5 py-1.5 text-xs text-sky-200 hover:bg-sky-900/60 disabled:opacity-50"
+                          >
+                            {isDownloadingThis
+                              ? `Unduh ${downloadProgress?.completedStems ?? 0}/${item.stems.length}...`
+                              : "Simpan Offline"}
+                          </button>
+                        )
+                      )
+                    )}
                     {backend.isTauri && !isEditing && !isConfirmingDelete && (
                       <button
                         type="button"
@@ -603,7 +793,7 @@ export default function StemMixerTab({
                         Folder
                       </button>
                     )}
-                    {!isEditing && !isConfirmingDelete && (
+                    {!isEditing && !isConfirmingDelete && serverConnected && (
                       <button
                         type="button"
                         onClick={() => handleStartRename(item)}
@@ -635,14 +825,16 @@ export default function StemMixerTab({
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteId(item.job_id)}
-                        disabled={isDeleting}
-                        className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
-                      >
-                        Hapus
-                      </button>
+                      serverConnected && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDeleteId(item.job_id)}
+                          disabled={isDeleting}
+                          className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
+                        >
+                          Hapus
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -657,6 +849,12 @@ export default function StemMixerTab({
         <span className="block text-xs font-semibold uppercase tracking-wide text-zinc-400">
           Pisahkan Lagu Baru
         </span>
+
+        {!serverConnected && (
+          <p className="rounded-lg border border-amber-800/80 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+            Server PC tidak terhubung. Pemisahan stem baru memerlukan koneksi ke PC server, namun lagu berstatus <strong>Offline Ready</strong> di atas tetap dapat dibuka di Mixer.
+          </p>
+        )}
 
         <div className="flex gap-2">
           <button
@@ -747,6 +945,7 @@ export default function StemMixerTab({
             apiUrl={backend.url}
             jobId={activeTrack.jobId}
             stems={activeTrack.stems}
+            serverConnected={serverConnected}
             initialBpm={activeTrack.bpm}
             initialBeatOffset={activeTrack.beatOffsetSec}
             initialSettings={activeTrack.settings ?? null}

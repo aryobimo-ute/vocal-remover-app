@@ -10,9 +10,11 @@ import JobProgressPanel, { VOCAL_STAGES } from "./JobProgressPanel";
 export default function VocalSubtitleTab({
   backend,
   isActive,
+  serverConnected = true,
 }: {
   backend: BackendConfig;
   isActive: boolean;
+  serverConnected?: boolean;
 }) {
   const [sourceType, setSourceType] = useState<"file" | "youtube">("file");
   const [media, setMedia] = useState<SelectedLocalMedia>({
@@ -118,6 +120,7 @@ export default function VocalSubtitleTab({
   const result = statusData?.status === "completed" ? statusData.result : null;
   const pct = statusData?.progress ?? (loading ? 1 : 0);
   const canSubmit =
+    serverConnected &&
     !loading &&
     ((sourceType === "file" && Boolean(media.file || media.localPath)) ||
       (sourceType === "youtube" && Boolean(youtubeUrl.trim())));
@@ -133,6 +136,12 @@ export default function VocalSubtitleTab({
           menghapus vokal dan menambahkan subtitle otomatis.
         </p>
       </div>
+
+      {!serverConnected && (
+        <p className="rounded-lg border border-amber-800/80 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+          Fitur Hapus Vokal &amp; Auto Subtitle AI membutuhkan koneksi ke PC server. Saat offline, Anda tetap dapat membuka Tab 2 (Mixer Offline) dan Tab 3 (Metronome).
+        </p>
+      )}
 
       <div className="flex gap-2">
         <button

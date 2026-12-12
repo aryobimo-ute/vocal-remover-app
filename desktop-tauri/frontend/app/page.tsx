@@ -7,6 +7,7 @@ import MobileConnectModal from "./components/MobileConnectModal";
 import StemMixerTab from "./components/StemMixerTab";
 import VocalSubtitleTab from "./components/VocalSubtitleTab";
 import { fetchHealth } from "./lib/api";
+import { getOfflineIndex } from "./lib/offlineStorage";
 import {
   getBackendConfig,
   getLanInfo,
@@ -30,6 +31,7 @@ export default function HomePage() {
   const [mobileConnectOpen, setMobileConnectOpen] = useState(false);
   const [hadConnectedOnce, setHadConnectedOnce] = useState(false);
   const [isTransferringStems, setIsTransferringStems] = useState(false);
+  const [offlineCount, setOfflineCount] = useState<number>(0);
 
   const consecutiveFailuresRef = useRef(0);
   const hadConnectedOnceRef = useRef(false);
@@ -76,14 +78,24 @@ export default function HomePage() {
       if (!active) return;
       setBackend(cfg);
 
+      const savedOffline = getOfflineIndex();
+      setOfflineCount(savedOffline.length);
+
       if (cfg.isTauri) {
         const info = await getLanInfo();
         if (active && info) setLanInfo(info);
       } else if (!getSavedMobileServerUrl()) {
-        setMobileConnectOpen(true);
+        if (savedOffline.length > 0) {
+          setActiveTab("stem-mixer");
+        } else {
+          setMobileConnectOpen(true);
+        }
       }
 
-      await probeServer(cfg.url, true);
+      const ok = await probeServer(cfg.url, true);
+      if (active && !ok && !cfg.isTauri && savedOffline.length > 0) {
+        setActiveTab("stem-mixer");
+      }
       timer = setInterval(() => {
         if (active) void probeServer(cfg.url, false);
       }, 5000);
@@ -136,9 +148,11 @@ export default function HomePage() {
                   : "Connected"
                 : backend?.isTauri
                   ? "Menghubungkan..."
-                  : hadConnectedOnce
-                    ? "Server Sleeping / Terputus"
-                    : "Disconnected"}
+                  : offlineCount > 0
+                    ? `Mode Offline (${offlineCount} Lagu)`
+                    : hadConnectedOnce
+                      ? "Server Sleeping / Terputus"
+                      : "Disconnected"}
             </span>
 
             {hardware && (
@@ -193,17 +207,30 @@ export default function HomePage() {
         {backend && !backend.isTauri && !sidecarReady && (
           <div className="rounded-xl border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span>
-              {hadConnectedOnce
-                ? "Koneksi ke server laptop terputus (kemungkinan laptop sleep atau Wi-Fi berpindah)."
-                : "Belum terhubung ke server laptop. Pastikan laptop mengaktifkan Mode LAN pada Wi-Fi yang sama."}
+              {offlineCount > 0
+                ? `Mode Offline aktif (${offlineCount} lagu siap diputar di Mixer & Metronome). Hubungkan ke PC server untuk fitur AI.`
+                : hadConnectedOnce
+                  ? "Koneksi ke server laptop terputus (kemungkinan laptop sleep atau Wi-Fi berpindah)."
+                  : "Belum terhubung ke server laptop. Pastikan laptop mengaktifkan Mode LAN pada Wi-Fi yang sama."}
             </span>
-            <button
-              type="button"
-              onClick={() => setMobileConnectOpen(true)}
-              className="self-start sm:self-auto shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
-            >
-              Scan QR / Atur IP
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+              {offlineCount > 0 && activeTab !== "stem-mixer" && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("stem-mixer")}
+                  className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-600"
+                >
+                  Buka Mixer Offline
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMobileConnectOpen(true)}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
+              >
+                Scan QR / Atur IP
+              </button>
+            </div>
           </div>
         )}
 
@@ -250,12 +277,15 @@ export default function HomePage() {
           <VocalSubtitleTab
             backend={backend}
             isActive={activeTab === "vocal-subtitle"}
+            serverConnected={sidecarReady}
           />
         ) : activeTab === "stem-mixer" ? (
           <StemMixerTab
             backend={backend}
             isActive={activeTab === "stem-mixer"}
+            serverConnected={sidecarReady}
             onBusyTransferChange={setIsTransferringStems}
+            onOfflineCountChange={setOfflineCount}
           />
         ) : (
           <MetronomeTab />

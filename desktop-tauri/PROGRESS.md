@@ -63,6 +63,13 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] **Dokumentasi `.md`:** Memperbarui `README.md` (panduan Dev Mode CPU vs GPU) dan `BUILD_AND_INSTALL.md`.
 - [x] **Perbaikan Bundling Installer (`tauri.conf.json` & `build-installer.bat`):** Mengubah `bundle.targets` dari `"all"` menjadi `["nsis"]` untuk melewati WiX `.msi` (batas `.cab` 2 GB), serta memperbarui `build-installer.bat` agar mode `cuda` (~4,46 GB, melebihi batas 2 GB `makensis.exe` 32-bit) otomatis menggunakan `tauri build --no-bundle` + `tar.exe` untuk menghasilkan paket distribusi **Portable ZIP** (`bundle/portable/Vocal Remover Studio_1.0.0_x64-cuda-portable.zip`), sementara mode `cpu` tetap menghasilkan installer NSIS `.exe`.
 
+### Fase 10 — Fitur Offline Library Mixer untuk Android (`mobile-android/` & `frontend/`)
+- [x] **Plugin Native Storage (`mobile-android/`):** Menambahkan `@capacitor/filesystem@^7.1.0` dan sinkronisasi proyek Android (`npx cap sync android`).
+- [x] **Helper Penyimpanan Offline (`frontend/app/lib/offlineStorage.ts`):** Menyimpan indeks metadata, stem `.wav`, `key`, dan `lyrics` per `job_id` ke `Directory.Data` di Capacitor Android (serta fallback IndexedDB di browser/web), termasuk update metadata lokal & penghapusan per lagu.
+- [x] **UI Library & Dual-Mode Loader (`StemMixerTab.tsx`, `StemMixer.tsx`):** Menambahkan tombol **Simpan Offline** dengan progres per stem, badge **Offline Ready**, tombol **Hapus Offline**, serta pemuatan audio/key/lirik lokal otomatis saat offline.
+- [x] **Mode Offline Fallback (`page.tsx`, `VocalSubtitleTab.tsx`):** Mengizinkan pengguna Android langsung masuk ke **Tab 2 (Mixer)** & **Tab 3 (Metronome)** saat server PC mati jika memiliki lagu offline, sambil membatasi fitur AI yang membutuhkan PC server.
+- [x] **Dokumentasi:** Memperbarui `MOBILE_LAN_SETUP.md` dengan panduan penggunaan *Offline Library*, catatan ukuran `.wav`, dan matriks fitur offline vs online.
+
 ---
 
 ## Keputusan Teknis Penting

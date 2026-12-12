@@ -3,6 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { subscribeLyricsEvents } from "../lib/api";
 import {
+  isTrackOffline,
+  loadOfflineKey,
+  loadOfflineLyrics,
+  loadOfflineStemBuffer,
+} from "../lib/offlineStorage";
+import {
   computeOnsetEnvelope,
   createInitialTracks,
   detectMusicStartSec,
@@ -48,6 +54,7 @@ export default function StemMixer({
   apiUrl,
   jobId,
   stems,
+  serverConnected = true,
   initialBpm = 120,
   initialBeatOffset = 0,
   initialSettings = null,
@@ -58,6 +65,7 @@ export default function StemMixer({
   apiUrl: string;
   jobId: string;
   stems: StemName[];
+  serverConnected?: boolean;
   initialBpm?: number;
   initialBeatOffset?: number;
   initialSettings?: MixerSettings | null;
@@ -715,6 +723,13 @@ export default function StemMixer({
         const loaded: Partial<Record<StemName, AudioBuffer>> = {};
         let maxDur = 0;
 
+        const useOffline = isTrackOffline(jobId);
+        if (!useOffline && !serverConnected) {
+          throw new Error(
+            "Server PC tidak terhubung dan lagu ini belum disimpan untuk mode offline.",
+          );
+        }
+
         // Batasi konkurensi ke 4 agar pool koneksi HTTP/1.1 browser (maks 6/origin)
         // tetap menyisakan slot untuk health check, key, dan lirik SSE.
         const queue = [...stems];
@@ -724,13 +739,18 @@ export default function StemMixer({
             while (queue.length > 0 && !cancelled) {
               const s = queue.shift();
               if (!s) break;
-              const res = await fetch(`${apiUrl}/stem/${jobId}/${s}`);
-              if (!res.ok) {
-                throw new Error(
-                  `Gagal memuat stem '${s}' (status ${res.status})`,
-                );
+              let arr: ArrayBuffer;
+              if (useOffline) {
+                arr = await loadOfflineStemBuffer(jobId, s);
+              } else {
+                const res = await fetch(`${apiUrl}/stem/${jobId}/${s}`);
+                if (!res.ok) {
+                  throw new Error(
+                    `Gagal memuat stem '${s}' (status ${res.status})`,
+                  );
+                }
+                arr = await res.arrayBuffer();
               }
-              const arr = await res.arrayBuffer();
               const decoded = await tempCtx!.decodeAudioData(arr);
               loaded[s] = decoded;
               if (decoded.duration > maxDur) maxDur = decoded.duration;
@@ -776,7 +796,7 @@ export default function StemMixer({
       cancelled = true;
       onLoadingStemsChange?.(false);
     };
-  }, [apiUrl, jobId, stems, onLoadingStemsChange]);
+  }, [apiUrl, jobId, stems, serverConnected, onLoadingStemsChange]);
 
   useEffect(() => {
     const hasSolo = stems.some((s) => tracks[s]?.solo);
@@ -1046,6 +1066,10 @@ export default function StemMixer({
 
   const handleDetectKey = useCallback(
     async (force: boolean) => {
+      if (!serverConnected) {
+        setKeyMsg("Deteksi key membutuhkan koneksi ke PC server.");
+        return;
+      }
       setKeyLoading(true);
       setKeyMsg(null);
       try {
@@ -1065,7 +1089,7 @@ export default function StemMixer({
         setKeyLoading(false);
       }
     },
-    [apiUrl, jobId],
+    [apiUrl, jobId, serverConnected],
   );
 
   const applyLyricsResponse = useCallback((data: LyricsResponse) => {
@@ -1088,6 +1112,10 @@ export default function StemMixer({
 
   const handleGenerateLyrics = useCallback(
     async (force: boolean) => {
+      if (!serverConnected) {
+        setLyricsMsg("Generate lirik AI membutuhkan koneksi ke PC server.");
+        return;
+      }
       setLyricsStatus("processing");
       setLyricsProgress(1);
       setLyricsProgressMsg("Memulai transkripsi lirik...");
@@ -1111,7 +1139,7 @@ export default function StemMixer({
         );
       }
     },
-    [apiUrl, applyLyricsResponse, jobId, lyricsLangChoice],
+    [apiUrl, applyLyricsResponse, jobId, lyricsLangChoice, serverConnected],
   );
 
   const handleCancelLyrics = useCallback(async () => {
@@ -1257,6 +1285,10 @@ export default function StemMixer({
   );
 
   const handleReanalyze = useCallback(async () => {
+    if (!serverConnected) {
+      setAnalyzeMsg("Analisis ulang beat membutuhkan koneksi ke PC server.");
+      return;
+    }
     setAnalyzing(true);
     setAnalyzeMsg(null);
     try {
@@ -1286,11 +1318,12 @@ export default function StemMixer({
     } finally {
       setAnalyzing(false);
     }
-  }, [apiUrl, applyAnalysis, jobId]);
+  }, [apiUrl, applyAnalysis, jobId, serverConnected]);
 
   useEffect(() => {
     if (autoAnalyzedRef.current === jobId) return;
     autoAnalyzedRef.current = jobId;
+    if (!serverConnected) return;
     let cancelled = false;
 
     (async () => {
@@ -1322,10 +1355,28 @@ export default function StemMixer({
     return () => {
       cancelled = true;
     };
-  }, [apiUrl, jobId, applyAnalysis]);
+  }, [apiUrl, jobId, serverConnected, applyAnalysis]);
 
   useEffect(() => {
     let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const cachedKey = loadOfflineKey(jobId);
+      if (cachedKey) {
+        setKeyInfo(cachedKey);
+      }
+      const cachedLyrics = loadOfflineLyrics(jobId);
+      if (cachedLyrics) {
+        applyLyricsResponse(cachedLyrics);
+      }
+    });
+
+    if (!serverConnected) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
     fetch(`${apiUrl}/stem-library/${jobId}/key`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { key?: KeyInfo | null } | null) => {
@@ -1341,7 +1392,7 @@ export default function StemMixer({
     return () => {
       cancelled = true;
     };
-  }, [apiUrl, jobId, applyLyricsResponse]);
+  }, [apiUrl, jobId, serverConnected, applyLyricsResponse]);
 
   // SSE stream untuk progres transkripsi lirik (tanpa polling!)
   useEffect(() => {

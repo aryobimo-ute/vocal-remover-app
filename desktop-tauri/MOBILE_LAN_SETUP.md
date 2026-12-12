@@ -61,3 +61,24 @@ File `.apk` hasil build akan berada di:
   3. **Beda Subnet / VPN:** Matikan VPN di HP maupun di laptop saat menggunakan mode LAN lokal.
 - **Transpose (Pitch Shift) di Android:**
   Karena koneksi LAN memakai `http://` (bukan `https://`), WebView Android otomatis memakai mode kompatibilitas `ScriptProcessorNode` untuk transpose (tetap berjalan normal meski sedikit lebih berat di CPU dibanding `AudioWorklet`).
+
+---
+
+## 5. Offline Library di Android (Simpan & Mix Tanpa PC Server)
+
+Aplikasi Android mendukung penyimpanan lagu dari library PC ke penyimpanan internal HP (`@capacitor/filesystem` `Directory.Data`) agar dapat diputar di **Tab 2 (Mixer)** dan **Tab 3 (Metronome)** tanpa perlu tersambung ke PC.
+
+### Cara Menggunakan
+1. **Unduh Lagu Saat Terhubung ke PC:**
+   - Buka **Tab 2 (Pisah Instrumen & Mixer)** saat Android terhubung ke PC server.
+   - Klik tombol **Simpan Offline** pada item lagu yang diinginkan. Progres unduhan per stem akan ditampilkan sampai berstatus **Offline Ready**.
+   - Data yang ikut tersimpan: seluruh file stem `.wav`, metadata BPM & beat-grid sync, `mixer_settings`, data Musical Key (jika sudah dideteksi), dan Lirik Karaoke (jika sudah tersedia).
+2. **Putar Saat Offline (PC Mati / Wi-Fi Terputus):**
+   - Buka aplikasi Android tanpa menyalakan PC. Aplikasi otomatis masuk ke **Mode Offline** dan menampilkan seluruh lagu berstatus **Offline Ready** di Tab 2.
+   - Perubahan volume/mute/solo/BPM/preset saat offline otomatis tersimpan ke metadata lokal HP.
+   - Untuk mengosongkan ruang penyimpanan HP, klik **Hapus Offline** pada item lagu.
+
+### Catatan Ukuran & Fitur Offline vs Online
+- **Ukuran Penyimpanan:** Setiap lagu dengan 6 stem `.wav` stereo 44.1 kHz memakan sekitar **200–350 MB** di penyimpanan internal HP.
+- **Berjalan Penuh Offline:** Mixer 6-stem, preset, loop A-B, transpose/pitch shift, metronome & beat-sync, tampilan key & lirik yang sudah terunduh, serta Tab 3 (Metronome).
+- **Tetap Membutuhkan PC Server:** Tab 1 (*Hapus Vokal & Auto Subtitle*), pemisahan stem lagu baru, generate lirik AI baru, deteksi key baru, dan *reanalyze* beat via server.
