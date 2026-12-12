@@ -263,32 +263,71 @@ if not exist "%ROOT_DIR%\frontend\node_modules" (
     )
 )
 
+set "OUT_DIR="
+if /i "%TARGET_HW%"=="cuda" goto :build_cuda
+
+:build_cpu
 call npm.cmd run tauri:build
 if errorlevel 1 (
     echo [ERROR] Proses npm run tauri:build gagal.
     goto :error
 )
+set "OUT_DIR=%ROOT_DIR%\src-tauri\target\release\bundle\nsis"
+goto :build_done
 
-set "NSIS_DIR=%ROOT_DIR%\src-tauri\target\release\bundle\nsis"
+:build_cuda
+echo       Mode NVIDIA CUDA ^(~4.5 GB^) melebihi batas 2 GB installer MSI/NSIS 32-bit.
+echo       Mem-build executable Tauri ^(--no-bundle^) dan mengemas paket Portable ZIP...
+call npm.cmd run tauri -- build --no-bundle
+if errorlevel 1 (
+    echo [ERROR] Proses tauri build --no-bundle gagal.
+    goto :error
+)
 
+set "RELEASE_DIR=%ROOT_DIR%\src-tauri\target\release"
+set "PORTABLE_DIR=%RELEASE_DIR%\bundle\portable"
+set "PORTABLE_ZIP=%PORTABLE_DIR%\Vocal Remover Studio_1.0.0_x64-cuda-portable.zip"
+if not exist "%PORTABLE_DIR%" mkdir "%PORTABLE_DIR%"
+
+where tar.exe >nul 2>&1
+if errorlevel 1 (
+    echo       [INFO] tar.exe tidak ditemukan; output siap pakai tersedia di:
+    echo              "%RELEASE_DIR%\vocal-remover-desktop.exe" + folder "binaries"
+    set "OUT_DIR=%RELEASE_DIR%"
+    goto :build_done
+)
+
+echo       Mengarsipkan ke "%PORTABLE_ZIP%"...
+pushd "%RELEASE_DIR%"
+if exist "%PORTABLE_ZIP%" del /f /q "%PORTABLE_ZIP%"
+tar.exe -a -c -f "%PORTABLE_ZIP%" "vocal-remover-desktop.exe" "binaries"
+if errorlevel 1 (
+    popd
+    echo [ERROR] Gagal membuat arsip Portable ZIP CUDA.
+    goto :error
+)
+popd
+set "OUT_DIR=%PORTABLE_DIR%"
+
+:build_done
 echo.
 echo ============================================================================
 echo   BUILD SELESAI! ^(Mode: %TARGET_HW%^)
 echo ============================================================================
-if exist "%NSIS_DIR%" (
-    echo File installer siap distribusi di:
-    echo   "%NSIS_DIR%"
-    dir /b "%NSIS_DIR%\*.exe" 2>nul
+if exist "%OUT_DIR%" (
+    echo Output siap distribusi di:
+    echo   "%OUT_DIR%"
+    dir /b "%OUT_DIR%\*.exe" "%OUT_DIR%\*.zip" 2>nul
 ) else (
     echo Folder output release:
     echo   "%ROOT_DIR%\src-tauri\target\release"
 )
 echo.
 if "%NO_PAUSE%"=="0" (
-    set /p "OPEN_EXPLORER=Buka folder installer di Windows Explorer sekarang? (Y/N): "
+    set /p "OPEN_EXPLORER=Buka folder output di Windows Explorer sekarang? (Y/N): "
     if /i "%OPEN_EXPLORER%"=="Y" (
-        if exist "%NSIS_DIR%" (
-            explorer.exe "%NSIS_DIR%"
+        if exist "%OUT_DIR%" (
+            explorer.exe "%OUT_DIR%"
         )
     )
     echo.

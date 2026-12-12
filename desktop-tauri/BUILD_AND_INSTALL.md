@@ -34,8 +34,11 @@ Script ini otomatis melakukan:
 3. Memverifikasi atau menyiapkan PyTorch (`+cpu` atau `cu124`) sesuai target hardware yang dipilih.
 4. Mem-bundle `python-sidecar/sidecar_entry.py` via `python-sidecar/build_sidecar.py` (beserta PyTorch, Demucs, Faster-Whisper, Librosa, yt-dlp) ke `src-tauri/binaries/vocal-remover-sidecar-x86_64-pc-windows-msvc/`.
 5. Menyalin `ffmpeg.exe` & `ffprobe.exe` dari `PATH` ke folder sidecar tersebut.
-6. Memastikan `node_modules` tersedia di `desktop-tauri/` maupun `desktop-tauri/frontend/`, lalu menjalankan `npm run tauri:build` untuk menghasilkan installer final:
-   - `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
+6. Memastikan `node_modules` tersedia di `desktop-tauri/` maupun `desktop-tauri/frontend/`, lalu:
+   - **Mode CPU (`[1]`):** Menjalankan `npm run tauri:build` untuk menghasilkan installer NSIS:
+     - `desktop-tauri/src-tauri/target/release/bundle/nsis/Vocal Remover Studio_1.0.0_x64-setup.exe`
+   - **Mode GPU NVIDIA CUDA (`[2]`):** Karena bundle PyTorch CUDA berukuran ~4,5 GB (melebihi batas 2 GB arsip MSI/NSIS 32-bit), skrip otomatis menjalankan `npm run tauri -- build --no-bundle` lalu mengemas `vocal-remover-desktop.exe` + `binaries/` menjadi paket siap pakai **Portable ZIP** (tanpa batas 2 GB):
+     - `desktop-tauri/src-tauri/target/release/bundle/portable/Vocal Remover Studio_1.0.0_x64-cuda-portable.zip`
 
 ---
 
@@ -67,9 +70,9 @@ Pengguna di PC tujuan **tidak perlu** menginstal Python, Node.js, Git, atau FFmp
   - **Perbaikan:** `python-sidecar/build_sidecar.py` kini memanggil `PyInstaller.__main__.run` secara in-process dengan patch `_patch_python310_dis_unpack()` (khusus Python `3.10.0`) serta menetapkan `--workpath` dan `--specpath` ke folder `python-sidecar/` agar tidak mengotori direktori kerja pemanggil.
 - **Error `cargo.exe tidak ditemukan` saat menjalankan `build-installer.bat`:**
   - Pastikan Rust Toolchain sudah terinstal dari `https://rustup.rs/` (beserta Visual Studio C++ Build Tools). `build-installer.bat` otomatis mencari `cargo.exe` di `PATH`, `%CARGO_HOME%\bin`, dan `%USERPROFILE%\.cargo\bin`, serta menahan jendela terminal (`pause`) saat gagal maupun selesai agar pesan error dapat dibaca.
-- **Error `light.exe : error LGHT0001 : Catastrophic failure (0x8000FFFF)` saat bundling `.msi`:**
-  - **Penyebab:** Format `.msi` (WiX Toolset `light.exe`) memiliki batas ukuran arsip `.cab` sebesar **2 GB**. Saat mem-bundle sidecar dengan PyTorch CUDA (~4.5 GB sebelum kompresi), `CreateCabFinish` gagal karena melebihi batas 2 GB.
-  - **Perbaikan:** `src-tauri/tauri.conf.json` sudah diatur ke `"targets": ["nsis"]` agar `tauri build` hanya membuat installer NSIS (`Vocal Remover Studio_1.0.0_x64-setup.exe`) dan melewati `.msi`.
+- **Error `light.exe : error LGHT0001` (`.msi`) atau `Internal compiler error #12345: error mmapping datablock` (`makensis.exe`):**
+  - **Penyebab:** Baik WiX `.msi` (`light.exe`) maupun NSIS 32-bit (`makensis.exe`) memiliki batas ukuran arsip/datablock sebesar **2 GB**. Bundle sidecar dengan PyTorch CUDA berukuran **~4,46 GB** (`torch` CUDA saja ~3,63 GB), sehingga melebihi batas 2 GB.
+  - **Perbaikan:** `src-tauri/tauri.conf.json` sudah diatur ke `"targets": ["nsis"]` untuk build CPU, sedangkan pada `build-installer.bat` opsi **`[2] GPU NVIDIA CUDA`**, skrip otomatis memakai `tauri build --no-bundle` + `tar.exe` untuk membuat **Portable ZIP** (`Vocal Remover Studio_1.0.0_x64-cuda-portable.zip`) yang bebas dari batas 2 GB. Di PC tujuan, cukup ekstrak ZIP tersebut dan jalankan `vocal-remover-desktop.exe`.
 - **Error `The process cannot access the file because it is being used by another process (os error 32)` saat `tauri:build`:**
   - Pastikan aplikasi `Vocal Remover Studio` (`vocal-remover-desktop.exe`) dan proses sidecar tidak sedang berjalan saat menjalankan `build-installer.bat`.
 - **Error `AttributeError: 'NoneType' object has no attribute 'isatty'` saat menjalankan `.exe` sidecar:**

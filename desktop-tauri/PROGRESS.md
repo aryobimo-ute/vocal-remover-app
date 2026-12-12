@@ -61,7 +61,7 @@ Dokumen ini mencatat status pengerjaan, keputusan arsitektur, hasil verifikasi, 
 - [x] **Override Device Dev Mode (`app/config.py`):** Menambahkan dukungan `VOCAL_REMOVER_DEVICE=cpu` pada `detect_hardware()` untuk mempermudah pengujian mode CPU di PC yang memiliki GPU NVIDIA.
 - [x] **Menu Target Hardware (`build-installer.bat`):** Menambahkan menu pilihan `[1] CPU` dan `[2] GPU NVIDIA CUDA (cu124)` (serta argumen CLI `cpu`/`cuda`/`--no-pause`), verifikasi `torch.__version__` agar tidak salah membungkus `+cpu` pada mode CUDA, serta penjelasan jujur bahwa GPU AMD/Intel Arc belum didukung di Windows oleh stack Demucs + Faster-Whisper/CTranslate2.
 - [x] **Dokumentasi `.md`:** Memperbarui `README.md` (panduan Dev Mode CPU vs GPU) dan `BUILD_AND_INSTALL.md`.
-- [x] **Perbaikan Bundling Installer (`tauri.conf.json`):** Mengubah `bundle.targets` dari `"all"` menjadi `["nsis"]` untuk melewati bundler WiX `.msi` yang gagal (`light.exe : error LGHT0001 / E_UNEXPECTED`) karena batas `.cab` 2 GB terlampaui oleh bundle sidecar CUDA (~4,46 GB).
+- [x] **Perbaikan Bundling Installer (`tauri.conf.json` & `build-installer.bat`):** Mengubah `bundle.targets` dari `"all"` menjadi `["nsis"]` untuk melewati WiX `.msi` (batas `.cab` 2 GB), serta memperbarui `build-installer.bat` agar mode `cuda` (~4,46 GB, melebihi batas 2 GB `makensis.exe` 32-bit) otomatis menggunakan `tauri build --no-bundle` + `tar.exe` untuk menghasilkan paket distribusi **Portable ZIP** (`bundle/portable/Vocal Remover Studio_1.0.0_x64-cuda-portable.zip`), sementara mode `cpu` tetap menghasilkan installer NSIS `.exe`.
 
 ---
 
